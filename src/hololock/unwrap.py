@@ -494,11 +494,15 @@ def _render_top_grids_against_scene(
 
 
 def _save_fiber_previews(grids: list[dict[str, Any]], out_dir: Path, max_fibers: int = 8) -> list[str]:
-    """Save contrast-stretched PNG previews of the largest stitched recto papyrus sheets."""
-    import matplotlib
+    """Save contrast-stretched previews of the largest stitched recto papyrus sheets."""
+    try:
+        import matplotlib
 
-    matplotlib.use("Agg")
-    import matplotlib.pyplot as plt
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+    except ModuleNotFoundError:
+        plt = None
+        import tifffile
 
     fib_dir = out_dir / "fibers"
     fib_dir.mkdir(parents=True, exist_ok=True)
@@ -515,9 +519,13 @@ def _save_fiber_previews(grids: list[dict[str, Any]], out_dir: Path, max_fibers:
             hi = lo + 1.0
         img = np.clip((st - lo) / (hi - lo), 0.0, 1.0)
         img = np.where(vm, img, 0.0)
-        name = f"sheet_{idx:03d}_w{int(g['winding']):+03d}_{g.get('area_cm2', 0.0):.2f}cm2.png"
-        out_p = fib_dir / name
-        plt.imsave(out_p, img, cmap="gray", vmin=0.0, vmax=1.0)
+        stem = f"sheet_{idx:03d}_w{int(g['winding']):+03d}_{g.get('area_cm2', 0.0):.2f}cm2"
+        if plt is not None:
+            out_p = fib_dir / f"{stem}.png"
+            plt.imsave(out_p, img, cmap="gray", vmin=0.0, vmax=1.0)
+        else:
+            out_p = fib_dir / f"{stem}.tif"
+            tifffile.imwrite(out_p, (img * 255.0).round().astype(np.uint8))
         saved.append(str(out_p))
     return saved
 

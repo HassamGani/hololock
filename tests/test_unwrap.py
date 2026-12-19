@@ -189,8 +189,6 @@ def test_cli_unwrap_local_npz() -> None:
             )
         )
         env = dict(os.environ)
-        src_root = str(Path(__file__).resolve().parents[1] / "src")
-        env["PYTHONPATH"] = src_root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         env["OMP_NUM_THREADS"] = "2"
         proc = subprocess.run(
             [

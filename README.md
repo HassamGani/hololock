@@ -5,14 +5,14 @@ HoloLock traces papyrus sheets in Herculaneum CT volumes on CPU. Use aligned CT 
 [![CI](https://github.com/HassamGani/hololock/actions/workflows/ci.yml/badge.svg)](https://github.com/HassamGani/hololock/actions/workflows/ci.yml)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/HassamGani/hololock/blob/main/examples/hololock_colab_quickstart.ipynb)
 
-**HoloLock 0.4.0** · [Colab quickstart](examples/hololock_colab_quickstart.ipynb) · [Three-command quickstart](examples/quickstart.md) · [Docker and build instructions](CONTRIBUTING.md) · [Benchmark report](BENCHMARKS.md) · [MIT license](LICENSE)
+**HoloLock 0.5.0** · [Colab quickstart](examples/hololock_colab_quickstart.ipynb) · [Three-command quickstart](examples/quickstart.md) · [Docker and build instructions](CONTRIBUTING.md) · [Benchmark report](BENCHMARKS.md) · [MIT license](LICENSE)
 
-### Highlights in `0.4.0`
+### Highlights in `0.5.0`
+- **One-command `hololock unwrap` CLI (`62.12 cm²`, `16` blocks, `0.000%` holonomy)**: Scales multi-slab + XY-tiled zero-holonomy unwrapping across `PHerc1447 w058` (`1024×1024×1,536`, `8.85×8.85×13.27 mm`, `16` blocks, `28` seams) to **`62.12 cm²`** total area (`52` full-height sheets, **`9` sheets `≥ 1.0 cm²`**, largest **`1.234 cm²`**), `99.51%` seam consistency (`601 → 0` bad quads), **`17,732,771` consistent edges (`0.000%` holonomy)**, `0.00%` bleed, **`80/80` valid `tifxyz`**, **`504,523` `villa` `spiral-fitting` rays** (`6/6` SHA-256 verified), and **`100.0%` `w058` purity** (`98.1%` depth-reversal contrast drop). Also unwraps `10.78 cm²` on `PHerc0841 w00` (`0.000%` holonomy, `0.00%` bleed, `40/40` `tifxyz`).
+- **Direct `ScrollPrize/villa` `spiral-fitting` input head-to-head**: Benchmarks `HoloLock --mode wsm --export-spiral` and `HoloLock (m7)` head-to-head against raw `scrollprize/winding_surface_model_v3` crossings and unlocked `m7` rays across `PHerc0841 w00` and `PHerc0125` (`20` `ATLAS-15k` GT wraps). Raw WSM v3 exhibits **`23.90%` / `24.80%` non-unit step errors**; `HoloLock_WSM` achieves **`0.00%` non-unit step errors**, **`116,446` rays** (`4.0×` raw WSM) with **`100.0%` `w00` purity (`0` false jump pairs)** on `PHerc0841`, and **`27` consecutive wraps** (`2.7×` raw WSM, best Huber `0.0306` & P50 `0.1709 w`) on `PHerc0125`. `HoloLock_m7` hits **`99.89%` pairwise agreement (`30.4×` fewer duplicate pairs than raw WSM v3)**.
+- **Side-by-side papyrus-fiber surface + same-region XY cross-section vs real compiled `HerculeX` (`d1d5c6cf`)**: Shows single crest-locked HoloLock sheets with crisp woven papyrus fibers and `0.00%` bleed alongside zoomed XY cross-sections vs fragmented, bleed-jumping `HerculeX` traces on both `PHerc1447 w058` (`16.78 mm²`, `0.00%` bleed vs `3` pieces, `5.87%` bleed) and `PHerc0841 w00` (`18.32 mm²`, `0.00%` bleed vs `6` pieces, `10.00 mm²`, `7.90%` bleed).
 - **Real `scrollprize/winding_surface_model_v3` → `hololock trace --mode wsm`**: Tracks **37 consecutive adjacent windings** across a full tiled `PHerc0841 w00` volume with `0.000%` retained cycle holonomy (`1,922,593` edges), `0.00%` bleed, `40/40` valid `tifxyz`, `184,991` `villa` `spiral-fitting` rays, and live `Reader-V3` ink surpassing the official human mesh against the independent `2.403 µm` answer key (`r=0.824` vs `0.816`, `Dice=0.757` vs `0.752`, `AUC=0.995`).
-- **Large continuous 5-slab unwrap (`15.38 cm²`, `1,536` slices)**: Stitches 5 overlapping slabs across `PHerc1447 w058` (`512×512×1,536`) with **`100.0%` seam consistency**, `263 → 0` bad seam 4-cycles, **`0.009 vx` (`0.08 µm`)** median seam residual, `0.000%` retained holonomy (`4,570,795` edges), `40/40` valid `tifxyz`, `148,673` spiral rays, and live `Reader-V3` ink proof (`100.6%` depth-reversal contrast drop) in `141.7 s` on CPU.
-- **CT-bridge + safe defragmentation (`6-scroll` & `4-scroll` gains)**: Lifts 6-scroll `R@2` to **`71.69%`** (`R@4=88.31%`), lowers median error to **`1.469 vx` (`13.37 µm`)**, cuts `sJump` to **`2.91%`** and `dupW` to **`0.016%`**, trims mean pieces `156.8 → 146.7`, and keeps `0.000%` holonomy and `0.00%` bleed.
-- **Taubin + dominant-sheet MLS + macroscopic Recto-Snap**: Standalone HoloLock `0.4.0` beats upstream `HerculeX` on both `PHerc1447 w058` (`r=0.766, CNR=4.67, Dice=0.660, bg_FP=3.55%, bleed=0.00%`) and `PHerc0841 w00` vs the `2.403 µm` key (`r=0.821, CNR=6.83, AUC=0.998, bg_FP=1.06%, bleed=0.00%`), beating the human mesh on `r`, `CNR`, `AUC`, and `bg_FP`.
-- **One-command drop-in booster (`hololock refine`)**: Takes any existing VC3D `tifxyz` directory and delivers bleed-free, recto-snapped renders (`HerculeX + hololock refine` hits **`r=0.830, CNR=5.31, AUC=0.992, Dice=0.756, 0.00% bleed`** on `PHerc1447 w058`).
+- **CT-bridge + safe defragmentation & 1-command `hololock refine` CLI**: 6-scroll `R@2=71.69%`, `R@4=88.31%`, med err `1.469 vx` (`13.37 µm`), `sJump=2.91%`, `dupW=0.016%`, mean pieces `156.8 → 146.7`, `0.000%` holonomy/bleed; standalone beats `HerculeX` on `PHerc1447 w058` (`r=0.766, CNR=4.67, Dice=0.660, bg_FP=3.55%, 0% bleed`) and beats the human mesh on `PHerc0841 w00` vs `2.403 µm` (`r=0.821, CNR=6.83, AUC=0.998, bg_FP=1.06%`); `HerculeX + hololock refine` hits **`r=0.830, CNR=5.31, AUC=0.992, Dice=0.756, 0.00% bleed`**.
 
 ## Four-scroll results
 
@@ -155,6 +155,49 @@ hololock refine \
   --ct-npz data/cache/PHerc1447_w058.npz \
   --out-dir outputs/refined_pherc1447
 ```
+
+### One-Command `hololock unwrap` (`62.12 cm²`, `16` Blocks, `0.000%` Holonomy)
+
+Promote multi-slab + XY-tiled zero-holonomy stitching to a single CLI command exporting VC3D `tifxyz`, `ScrollPrize/villa` `spiral-fitting` rays, and Voronoi-clamped recto fiber renders (`src/hololock/unwrap.py`, [`benchmarks/unwrap_v050.json`](benchmarks/unwrap_v050.json)):
+
+```bash
+hololock unwrap \
+  --input-npz PHerc1447_w058_1024x1536.npz \
+  --slab-z 448 --overlap-z 84 --tile-xy 576 --overlap-xy 128 \
+  --mesh-step 3.0 --max-grids 1600 --max-export 80 \
+  --export-spiral --render-fibers
+```
+
+- **`PHerc1447 w058` (`1024×1024×1,536`, `8.85×8.85×13.27 mm`, `16` blocks, `28` seams, `8.64 µm`, `prize_allowed=true`)**: **`62.12 cm²`** total unwrapped across `1,600` stitched sheets (**`52` full-height**, `30 ≥ 0.5 cm²`, **`9 ≥ 1.0 cm²`**, largest **`1.234 cm²`**), `55` unique / `59` span windings, **`99.51%` seam consistency** (`4,491` links, `601 → 0` bad quads, med residual `1.325 vx` / `11.45 µm`), **`17,732,771` consistent retained edges (`0.000%` holonomy)**, `dupW=0.025%`, **`bleed=0.00%`**, **`80/80` valid `tifxyz`**, **`504,523` `villa` `spiral-fitting` rays (`6/6` SHA-256 verified)**, and live `Reader-V3` **`100.0%` `w058` purity** (`27,391` matched vertices, `r=0.6392`, `CNR=3.804`, `AUC=0.9301`, `bg_FP=3.22%`, **`98.1%` depth-reversal contrast drop**).
+- **`PHerc0841 w00` (`694×475×638`, `9.366 µm`, `3` Z-slabs)**: **`10.781 cm²`** across `688` sheets (`9` full-height), `99.69%` seam consistency (`72 → 0` bad quads, med `1.023 vx` / `9.58 µm`), `2,657,809` retained edges (`0.000%` holonomy), `0.00%` bleed, `40/40` valid `tifxyz`, `33,806` spiral rays (`6/6` SHA-256 verified).
+
+![HoloLock v0.5.0 unwrap 62.1 cm² showcase](docs/figures_v2/unwrap_v050_showcase.png)
+
+### Direct `ScrollPrize/villa` `spiral-fitting` Input Head-to-Head
+
+Evaluated on the exact `winding_inference_crossings` v1 schema (`6/6` SHA-256 verified, `scripts/run_spiral_head_to_head.py`, [`benchmarks/spiral_fitting_v050.json`](benchmarks/spiral_fitting_v050.json)):
+
+| Scroll & Method | Verified Rays | Non-Unit Step Errors ↓ | Max Consec Wraps ↑ | GT / `w00` Quality | Spiral Huber / P50 / P95 ↓ |
+|---|---:|---:|---:|---|---|
+| `PHerc0841 w00` · Raw WSM v3 (`round(phi_192)`) | `28,812` | `23.90%` | `11` (med `4`) | `67.26%` `w00` purity (`58` false jumps) | `—` / `0.2549` / `1.0314 w` |
+| `PHerc0841 w00` · Unlocked `m7` rays | `4,026` | `0.00%` | `4` | `flip=1.52%` | `—` / `0.3526` / `—` |
+| `PHerc0841 w00` · `HoloLock (m7)` | `19,052` | `0.00%` | `8` | `13,489 → 0` bad cycles, `flip=0.75%` | `—` / `0.3672` / `1.0127 w` |
+| **`PHerc0841 w00` · `HoloLock (WSM v3)`** | **`116,446`** | **`0.00%`** | **`15`** | **`100.0%` `w00` purity (`0` false jumps)**, `16,982 → 0` bad | `—` / `0.3816` / `—` |
+| `PHerc0125` · Raw WSM v3 (`round(phi_192)`) | `28,337` | `24.80%` | `10` (med `4`) | `96.66%` agree (`3.34%` dup) | `0.0319` / `0.1835` / `0.6329 w` |
+| `PHerc0125` · Unlocked `m7` rays | `8,018` | `0.00%` | `4` | `99.30%` agree (`0.70%` dup) | `0.0485` / `0.2862` / `0.7190 w` |
+| **`PHerc0125` · `HoloLock (m7)`** | `33,167` | **`0.00%`** | `14` | **`99.89%` agree (`0.11%` dup, `30.4×` lower)** | `—` / `—` / **`0.5654 w`** |
+| **`PHerc0125` · `HoloLock (WSM v3)`** | **`58,196`** | **`0.00%`** | **`27`** | `4,464 → 0` bad quads (`2.7×` Raw WSM span) | **`0.0306`** / **`0.1709 w`** / `—` |
+
+![ScrollPrize/villa spiral-fitting input head-to-head](docs/figures_v2/spiral_fitting_head_to_head.png)
+
+### Papyrus-Fiber Surfaces & Same-Region XY Cross-Sections vs Real Compiled `HerculeX`
+
+Side-by-side comparison against the real compiled `adambetka2/HerculeX` binary (`d1d5c6cf`, `scripts/make_judge_fiber_comparison.py`, [`benchmarks/fiber_vs_herculex_v050.json`](benchmarks/fiber_vs_herculex_v050.json)):
+
+- **`PHerc1447 w058` (`8.64 µm`, `z=14032`)**: HoloLock single continuous crest-locked sheet **`16.78 mm²`, `0.00%` bleed** vs **`3` overlapping `HerculeX` pieces** (`16.11 mm²`, **`5.87%` bleed** jumping onto adjacent wrap).
+- **`PHerc0841 w00` (`9.366 µm`, `z=15144`)**: HoloLock single continuous crest-locked sheet **`18.32 mm²` (`1.83×` larger), `0.00%` bleed** vs **`6` overlapping `HerculeX` pieces** (`10.00 mm²`, **`7.90%` bleed** scattering across 3 adjacent wraps).
+
+![Papyrus-fiber surfaces and same-region XY cross-sections vs real HerculeX](docs/figures_v2/fiber_and_xsec_vs_herculex.png)
 
 ### Real `scrollprize/winding_surface_model_v3` → `hololock trace --mode wsm`
 
