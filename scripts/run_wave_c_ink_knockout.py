@@ -494,7 +494,7 @@ def main() -> None:
     rev_json.write_text(json.dumps({"hololock_commit": hl_commit, "PHerc1447_w058": rev1, "PHerc0841_w00": rev2}, indent=2))
 
     # Render clean 2x4 Forward-vs-Reversed Control Figure (using exact outward->inward vs inward->outward order!)
-    fig, axes = plt.subplots(2, 4, figsize=(17.2, 8.8), dpi=150)
+    fig, axes = plt.subplots(2, 4, figsize=(17.2, 9.8), dpi=150)
     rows = [
         ("PHerc1447 w058 (8.64 µm)", rev1, *imgs1),
         ("PHerc0841 w00 (9.37 µm)", rev2, *imgs2),
@@ -510,7 +510,7 @@ def main() -> None:
         for ci, (img, ttl, fc) in enumerate(panels):
             ax = axes[ri, ci]
             ax.imshow(np.where(cm, np.clip(img, 0, vmax), 0), cmap="magma", vmin=0, vmax=vmax)
-            ax.set_title(ttl, fontsize=9.8, fontweight="bold", pad=5, color=fc)
+            ax.set_title(ttl, fontsize=9.8, fontweight="bold", pad=10, color=fc)
             ax.set_xticks([]); ax.set_yticks([])
             if ci == 0:
                 ax.set_ylabel(label, fontsize=10.5, fontweight="bold")
@@ -518,7 +518,7 @@ def main() -> None:
         "Forward vs Reversed CT-Layer-Order Control (Reader-V3 Single-Direction, Same-Sheet MLS + Voronoi Clamp)",
         fontsize=13.0, fontweight="bold", y=0.985,
     )
-    plt.tight_layout(rect=[0, 0, 1, 0.945])
+    fig.subplots_adjust(left=0.04, right=0.99, top=0.885, bottom=0.025, wspace=0.08, hspace=0.22)
     out_png = fig_dir / "depth_reversal_control.png"
     fig.savefig(out_png, dpi=150)
     plt.close(fig)
