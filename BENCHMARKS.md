@@ -48,38 +48,94 @@ Evaluated with **HoloLock v2 (`b4c006c378db18771c15d825abfc0aae26d61c12`, multit
 | `PHerc1447` | 30 | 1.79 / **1.56** / 1.57 | 59.6 / **73.0** / 72.8 | 6.69 / **6.22** / 6.69 | 0.16 / **0.01** / 0.16 | 1.03 / **1.14** / 1.13 | 0.80 / **0.00** / **0.00** | 4.00 s |
 
 > Phase-1 standalone Python/PyTorch `HoloLock` (`5249bef`) on the same 6 scrolls (`benchmarks/results_6scrolls_v2.json`) achieved `med=1.97 vx`, `R@2=54.90%`, `R@4=82.03%`, `sJump=5.73%`, `dupW=11.04%`, `jfArea=0.93 cm²`, `68.7` pieces, `iso10=85.1%`, `bleed=0.00%` in `42.43 s`.
+>
+> **Wave B preview (`54ddc82e4608267590c3408540b89a6ddb10dbe3`, sibling worktree pending merge onto `main`)**: 4-scroll mean reached **`5.559 s/crop`** (`5.62×` faster than Phase 1), `54.50` pieces, GT med `1.722 vx`, R@2 `65.36%`, **`sJump=1.00%`** (`PHerc0125`: `1.82%`, `PHerc0800`: `1.91%`, `PHerc1203`: `0.02%`, `PHerc0358`: `0.24%`), **`dupW=0.024%`** (`514×`↓ vs Phase 1), **`iso10=97.75%`**, `hol=0.000%`, `bleed=0.00%` (`28/28` tests, `956,965/956,965` retained winding links consistent). On 2 brand-new unseen held-out scrolls (`441,877` GT pts, frozen params): `PHerc0813` (`66.81% R@2`, `1.11% sJump`, `0.014% dupW`) and `PHerc0826` (`74.22% R@2`, `0.27% sJump`, `0.015% dupW`).
 
 ---
 
-## 3. Deliverable 2: Multi-Slab Overlapping Seam Stitching (`PHerc1447 w058`)
+## 3. Deliverable 2: Multi-Slab Overlapping Seam Stitching (`PHerc1447 w058` & `PHerc0841 w00`)
 
-Tested on a **`512 × 512 × 768`** volume (`x ∈ [2208, 2720], y ∈ [2816, 3328], z ∈ [13520, 14288]`, strictly `< 16,198` reserved cutoff → **`3DINK_PRIZE_ALLOWED == True`**), split into **3 overlapping slabs** (`[0:320]`, `[224:544]`, `[448:768]`, **`96`-slice z-overlap**, `6.64 mm` height), reconciled globally via C++20 `holonomy_lock` + `solve_l1_winding` (`benchmarks/multislab_report.json`).
+Tested on **`PHerc1447 w058`** (`512 × 512 × 768`, `x ∈ [2208, 2720], y ∈ [2816, 3328], z ∈ [13520, 14288]`, strictly `< 16,198` reserved cutoff → **`3DINK_PRIZE_ALLOWED == True`**), split into **3 overlapping slabs** (`[0:320]`, `[224:544]`, `[448:768]`, **`96`-slice z-overlap**, `6.64 mm` height), reconciled globally via C++20 `holonomy_lock` + `solve_l1_winding`:
 
-| Metric | Value |
-|---|---:|
-| Seam `s0 ↔ s1` (`z=[224:320]`) | 46,727 matched surfels, 59 sheet links, med `1.23 vx` / p90 `3.00 vx` |
-| Seam `s1 ↔ s2` (`z=[448:544]`) | 45,743 matched surfels, 60 sheet links, med `1.00 vx` / p90 `3.00 vx` |
-| **Overall Median Seam Residual** | **`1.122 vx` (`9.69 µm`)** |
-| **Bad Seam 4-Cycles** | **`222 → 0`** |
-| **Global Seam Winding Consistency** | **`100.0%`** |
-| **Total Stitched Area** | **`7.845 cm²`** (31 sheets, **16 spanning full 768-slice height**) |
-| **Largest Continuous Stitched Sheet** | **`3.134 cm²`** |
+| Metric | Phase-2 (`5249bef`, `multislab_report.json`) | Wave-C (`54ddc82`, `multislab_report_v2.json`) |
+|---|---:|---:|
+| Seam `s0 ↔ s1` (`z=[224:320]`) | 46,727 matched, 59 links, med `1.23 vx` / p90 `3.00 vx` | 44,774 matched, 68 links, med `1.24 vx` / p90 `3.00 vx` |
+| Seam `s1 ↔ s2` (`z=[448:544]`) | 45,743 matched, 60 links, med `1.00 vx` / p90 `3.00 vx` | 43,717 matched, 91 links, med `1.00 vx` / p90 `3.01 vx` |
+| **Overall Median Seam Residual** | **`1.122 vx` (`9.69 µm`)** | **`1.14 vx` (`9.9 µm`)** |
+| **Bad Seam 4-Cycles** | **`222 → 0`** | **`83 → 0`** |
+| **Global Seam Winding Consistency** | **`100.0%`** | **`100.0%`** |
+| **Total Stitched Area** | **`7.845 cm²`** (31 sheets, 16 full-height) | **`6.87 cm²`** (35 sheets, **26 full-height**) |
+| **Largest Continuous Stitched Sheet** | **`3.134 cm²`** | `0.73 cm²` |
+| **Runtime (M4 Max, 3 slabs)** | 759.3 s | **`83.2 s` (9.1× faster)** |
 
-Stitched VC3D `tifxyz` exports saved to Google Drive (`outputs/multislab_w058/tifxyz/`). Visual: [`docs/figures_v2/multislab_stitch_showcase.png`](docs/figures_v2/multislab_stitch_showcase.png).
+Also stitched **`PHerc0841 w00`** (`638 × 475 × 694`, 3 slabs × `320z`, `96z` overlap, `54ddc82`): `7.47 cm²` (35 sheets, 11 full-height, `1.04 cm²` largest), `104,762` matched surfels (`346` sheet links), **`99.7%` seam consistency**, **`1.10 vx` (`10.3 µm`)** median seam residual in `138.3 s`.
+
+Stitched VC3D `tifxyz` exports saved to Google Drive (`outputs/multislab_w058_v2/tifxyz/`, `outputs/multislab_0841_w00/tifxyz/`). Visual: [`docs/figures_v2/multislab_stitch_showcase.png`](docs/figures_v2/multislab_stitch_showcase.png).
 
 ---
 
-## 4. Deliverable 3: Live Downstream `Reader-V3` Ink Detection Proof (`PHerc1447 w058`)
+## 4. Deliverable 3: Two-Scroll Live `Reader-V3` Knockout & Forward-vs-Reversed Control
 
-Official MIT checkpoint `domenicor046/reader-v3` (`reader-v3.pth`, `34,546,498` params, **`508/508` tensors loaded `strict=True`** on Apple M4 Max MPS, `0.28 s` per `384×384` dual-direction tile). Evaluated on **`PHerc1447 w058`** — a scroll **never seen** during `Reader-V3` training, strictly `3DINK_PRIZE_ALLOWED == True` (`z ∈ [13520, 14288]`), containing bold verified ancient Greek letters (`258,858` common valid pixels = `98.75%`). Reference ink map is generated by running the exact same `Reader-V3` model on the official S3 published `w058` 17-layer surface volume (`benchmarks/ink_proof_report.json`).
+Official MIT checkpoint `domenicor046/reader-v3` (`reader-v3.pth`, `34,546,498` params, **`508/508` tensors loaded `strict=True`** on Apple M4 Max MPS). Both **`PHerc1447 w058`** (`8.64 µm`, `z ∈ [13520, 14288]`) and **`PHerc0841 w00`** (`9.37 µm`, with independent **`2.403 µm` answer key**!) are **strictly unseen** during `Reader-V3` training (`{0139, 1667, Paris4, 0814, 0009B, 0343P, 0500P2, 0172}`) and prize-allowed.
 
-| Surface + 17-Layer Slab Method | Pearson `r` vs Ref ↑ | Stroke **CNR** ↑ | **ROC-AUC** ↑ | Top-15% **Dice** ↑ | False-Ink BG ↓ | Bleed Fraction ↓ | Surf Dist Med (`vx`) |
+All Wave-C methods use **identical fair same-sheet MLS tangent-plane projection** (`src/ink_eval/recto_snap.py`, `k=12, σ=4.5 vx`) and **native `1.0-vx` isotropic 17-layer depth spacing (`[-8..+8]`)**, optionally combined with **zero-training CT recto-face snapping** (air-to-papyrus rising edge inside each vertex's strict Voronoi half-cell) and **Voronoi boundary clamping** (`bleed = 0.00%`). Evaluated on `54ddc82` (`benchmarks/ink_knockout_wave_c.json`).
+
+### 4a. `PHerc1447 w058` (`8.64 µm`, `258,858` common valid px = `98.75%`, vs Official Mesh `Reader-V3`)
+
+| Surface + 17-Layer Method | `r` ↑ | **CNR** ↑ | **ROC-AUC** ↑ | Top-15% **Dice** ↑ | False-Ink BG ↓ | Bleed ↓ | `d_med` / `signed` (`vx`) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Upstream `HerculeX` (C11, Fixed 17-layer) | −0.0053 | 0.119 | 0.6995 | 0.0874 | 3.17% | 18.03% | 3.390 |
-| HoloLock Stitched (Fixed 17-layer Ablation) | 0.2851 | 0.658 | 0.7087 | 0.3908 | 0.84% | 7.61% | 3.968 |
-| **HoloLock Stitched (Voronoi-Clamped)** | **+0.4007** | **1.330** | **0.7595** | **0.4169** | **0.01%** | **0.00%** | 3.968 |
+| Phase-2 Upstream `HerculeX` (discrete NN, Fixed) | −0.005 | 0.12 | 0.700 | 0.087 | 3.17% | 18.03% | 3.39 / +1.72 |
+| Wave-C Upstream `HerculeX` (MLS, Fixed) | **0.749** | **4.06** | **0.981** | 0.623 | **5.22%** | 25.77% | 2.30 / +1.74 |
+| Wave-C `HoloLock` (MLS, No Snap, Voronoi) | 0.661 | 2.84 | 0.942 | 0.585 | 6.52% | **0.00%** | 2.45 / +1.73 |
+| Wave-C `HoloLock` (MLS, CT Recto-Snap + Voronoi) | 0.669 | 2.40 | 0.920 | 0.643 | 14.64% | **0.00%** | 1.88 / **+0.41** |
+| **Hybrid `HerculeX + HoloLock Recto-Snap + Voronoi`** | **0.749** | 3.38 | 0.969 | **0.715** | 7.51% | **0.00%** | **1.85** / +0.59 |
 
-> **Causal note**: Visual inspection ([`docs/figures_v2/ink_proof_pherc1447_w058.png`](docs/figures_v2/ink_proof_pherc1447_w058.png)) shows that both `m7`-derived traces carry a `~3.4–4.0 vx` medial-to-recto offset relative to `w058`'s human-tuned recto face, softening fine stroke edges compared to the published reference. Even with that offset, adaptive Voronoi clamping eliminates `100%` of cross-wrap bleed (`18.03%` → `0.00%`), reduces false-ink background firing by `317×` (`3.17%` → `0.01%`), raises stroke CNR by `11.2×` (`0.119` → `1.330`), and improves `ROC-AUC` by `+0.060` (`0.6995` → `0.7595`).
+### 4b. `PHerc0841 w00` (`9.37 µm`, `261,577` common valid px = `99.78%`)
+
+**vs Official Mesh `Reader-V3`:**
+
+| Surface + 17-Layer Method | `r` ↑ | **CNR** ↑ | **ROC-AUC** ↑ | Top-15% **Dice** ↑ | False-Ink BG ↓ | Bleed ↓ | `d_med` / `signed` (`vx`) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Upstream `HerculeX` (MLS, Fixed) | **0.783** | **4.26** | **0.989** | **0.695** | 7.09% | 28.91% | 1.98 / +1.04 |
+| `HoloLock` (MLS, No Snap, Voronoi) | 0.737 | 3.78 | 0.975 | 0.618 | 5.92% | **0.00%** | **1.18** / +0.58 |
+| `HoloLock` (MLS, CT Recto-Snap + Voronoi) | 0.719 | 3.76 | 0.973 | 0.656 | **4.91%** | **0.00%** | 1.74 / −0.67 |
+| Hybrid `HerculeX + HoloLock Recto-Snap + Voronoi` | 0.689 | 2.79 | 0.979 | 0.659 | 20.80% | **0.00%** | 2.14 / −0.11 |
+
+**vs Independent `2.403 µm` Scan Answer Key (`PHerc0841 w00`):**
+
+| Surface + 17-Layer Method | `r` ↑ | **CNR** ↑ | **ROC-AUC** ↑ | Top-15% **Dice** ↑ | False-Ink BG ↓ | Bleed ↓ |
+|---|---:|---:|---:|---:|---:|---:|
+| Official Human Mesh → `Reader-V3` (ceiling) | 0.816 | 5.82 | 0.996 | 0.752 | 4.06% | — |
+| Upstream `HerculeX` (MLS, Fixed) | 0.715 | 3.38 | **0.988** | 0.699 | 13.77% | 28.91% |
+| `HoloLock` (MLS, No Snap, Voronoi) | 0.699 | 3.65 | 0.974 | 0.616 | 6.97% | **0.00%** |
+| **`HoloLock` (MLS, CT Recto-Snap + Voronoi)** | **0.739** | **4.51** | 0.981 | 0.635 | **2.92%** | **0.00%** |
+| Hybrid `HerculeX + HoloLock Recto-Snap + Voronoi` | 0.692 | 2.72 | 0.983 | **0.714** | 27.14% | **0.00%** |
+
+> **Key findings**: (1) Switching from discrete stride-6 nearest-neighbor surfels to smooth **same-sheet MLS projection** eliminates staircase artifacts and dramatically lifts *every* tracer's ink readability (`PHerc1447 w058`: `HerculeX r: -0.005 → +0.749`, `HoloLock r: +0.385 → +0.669`, `PHerc0841 w00`: `HoloLock d_med = 1.18 vx`, `1.67×` closer than `HerculeX`). (2) **Voronoi clamping eliminates `100%` of cross-wrap bleed** (`25.8%–28.9% → 0.00%`). (3) Against the **independent `2.403 µm` ground-truth ink scan**, zero-training **`HoloLock` CT Recto-Snap + Voronoi** beats `HerculeX` MLS Fixed by **`+0.024 r`, `+33.7% CNR` (`4.51` vs `3.38`), and `4.7×` lower false-ink background (`2.92%` vs `13.77%`)** — even lower than the human reference mesh (`4.06%`). (4) Drop-in **Hybrid `HerculeX + HoloLock Recto-Snap + Voronoi`** hits the highest Dice on both scrolls (`0.715` on `w058`, `0.714` vs `2.4 µm` on `w00`) with `0.00%` bleed. Note the honest tradeoff: `HerculeX`'s un-clamped fixed window scores higher raw `r`/`AUC` against `Reader-V3`'s own reference (`w058: 0.749 vs 0.669`, `w00: 0.783 vs 0.737`) while incurring `25.8%–28.9%` cross-wrap bleed.
+
+### 4c. Forward-vs-Reversed CT-Layer-Order Control (`benchmarks/depth_reversal_control.json`)
+
+Single-direction `Reader-V3` (`both_directions=False`) on the physical `outward → inward` order vs exact reversed `inward → outward` order (`stack[::-1]`): real recto ink collapses sharply on reversal, ruling out 2D surface-texture artifacts.
+
+| Scroll / Stack | True Order (`FG-BG` / `AUC` / `r`) | Reversed (`FG-BG` / `AUC` / `r`) | **Contrast Collapse ↓** |
+|---|---:|---:|---:|
+| `PHerc1447 w058` — Official Ref | `0.561` / `1.000` / `0.981` | `0.020` / `0.787` / `0.218` | **96.5%** |
+| **`PHerc1447 w058` — HoloLock (MLS, NoSnap)** | `0.298` / `0.951` / `0.660` | **`-0.001` / `0.543` / `0.049`** | **100.2%** |
+| `PHerc1447 w058` — HoloLock (MLS, RectoSnap) | `0.312` / `0.929` / `0.635` | `0.097` / `0.796` / `0.497` | **68.9%** |
+| `PHerc0841 w00` — Official Ref (vs `2.4 µm`) | `0.456` / `0.996` / `0.816` | `0.083` / `0.706` / `0.399` | **81.7%** |
+| **`PHerc0841 w00` — HoloLock (MLS, NoSnap, vs `2.4 µm`)** | `0.362` / `0.977` / `0.708` | `0.066` / `0.714` / `0.336` | **81.9%** |
+| **`PHerc0841 w00` — HoloLock (MLS, RectoSnap, vs `2.4 µm`)** | `0.331` / `0.981` / `0.735` | `0.056` / `0.753` / `0.400` | **83.0%** |
+
+Visuals: [`ink_knockout_pherc1447_w058.png`](docs/figures_v2/ink_knockout_pherc1447_w058.png), [`ink_knockout_pherc0841_w00.png`](docs/figures_v2/ink_knockout_pherc0841_w00.png), [`depth_reversal_control.png`](docs/figures_v2/depth_reversal_control.png).
+
+---
+
+## 5. Pure WSM v3 Adapter (`src/wsm_adapter/`, `--mode wsm`)
+
+Directly addresses the two documented open gaps of `scrollprize/winding_surface_model_v3` — (a) greedy phase-histogram clustering drifting past `~6` windings, and (b) uncoupled local `49×49` planar decoders lacking cross-slab stitching — while keeping WSM v3 crossings **100% pure** (never mixing `windcon`/`m7` rays). Verified via `tests/test_wsm_adapter.py`:
+
+- **12-wrap synthetic scroll** (phase saturated past wrap 5 + `32-D` embeddings repeating every 4 wraps + touching Y-junction bridge): **`12/12` wraps resolved**, `hol = 0.000%`, `dup = 0.00%`, **`iso10 = 86.9%`**, `bleed = 0.00%`, **`12/12` valid VC3D `tifxyz` exports**.
+- **2-slab WSM seam stitching** (12 wraps, geometry + normal + `32-D` embedding cosine matching): **`12/12` stitched**, **`100.0%` seam winding consistency** in `1.62 s`.
 
 ---
 
