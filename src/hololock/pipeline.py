@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from eval.metrics import SheetResult
+from .seams import ct_bridge_edges
 from .stage1_crest import compute_stage1_features, extract_crest_surfels
 from .stage2_holonomy import build_surfel_graph, solve_hololock_stage2
 from .stage3_mesh import export_grids_to_tifxyz, optimize_coupled_sheets
@@ -22,7 +23,7 @@ def run_hololock(
     umb_xy_at_z: np.ndarray,
     lo_xyz: np.ndarray,
     cell_stride: int = 6,
-    link_radius: float = 9.8,
+    link_radius: float = 12.0,
     mesh_step_vx: float = 2.5,
     prob_thresh: float = 0.24,
     min_sheet_surfels: int = 16,
@@ -43,6 +44,9 @@ def run_hololock(
     use_ct_refine=True,
     use_precision_cuts=True,
     use_stitching=True,
+    use_defrag=True,
+    use_ct_bridge=True,
+    fork_cut=False,
     min_chart_support=8,
     wsm=None,
 ) -> SheetResult:
@@ -56,7 +60,8 @@ def run_hololock(
             raise ValueError("Use a single WSM bundle with optional CT for rendering")
         features = wsm_features(wsm, umb_xy_at_z, lo_xyz)
         ct = wsm["ct"] if wsm["ct"] is not None else wsm["prob"]
-        use_ct_enhance = use_fiber_weights = use_stitching = False
+        use_ct_enhance = use_fiber_weights = use_stitching = use_defrag = use_ct_bridge = False
+        fork_cut = True
         method_name = "HoloLock_WSM"
     else:
         features = compute_stage1_features(
@@ -90,8 +95,15 @@ def run_hololock(
         ray_max=34.0,
         use_junction_gate=use_junction_gate,
         use_fiber_weights=use_fiber_weights,
-        fork_cut=True,
+        fork_cut=fork_cut,
     )
+    if use_ct_bridge and wsm is None:
+        graph = ct_bridge_edges(
+            surfels,
+            graph,
+            features["ct_smooth"],
+            d_min=max(2.0, link_radius - 0.5),
+        )
     if wsm is not None:
         graph = filter_wsm_links(graph, surfels["pos"], wsm)
     s2 = solve_hololock_stage2(
@@ -104,6 +116,7 @@ def run_hololock(
         features=features,
         use_precision_cuts=use_precision_cuts,
         use_stitching=use_stitching,
+        use_defrag=use_defrag,
         min_chart_support=min_chart_support,
     )
     s2_time = time.perf_counter() - t2

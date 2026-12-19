@@ -9,6 +9,7 @@ for apples-to-apples scoring inside `eval.metrics.evaluate_result`.
 from __future__ import annotations
 
 import json
+import os
 import struct
 import subprocess
 import tempfile
@@ -23,7 +24,7 @@ from eval.metrics import SheetResult
 from hololock.stage4_render import render_sheets
 from hololock.tifxyz_io import read_tifxyz
 
-HERCULEX_BIN = Path("/tmp/herculex_ref/runtime/bin/unroll-trace")
+HERCULEX_BIN = Path(os.environ.get("HERCULEX_BIN", "/tmp/herculex_ref/runtime/bin/unroll-trace"))
 HERCULEX_COMMIT = "d1d5c6cf2c4ebc9788efed03323bdba34d4bea52"
 
 

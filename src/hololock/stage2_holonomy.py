@@ -24,7 +24,7 @@ import scipy.sparse.linalg as spla
 from scipy.spatial import cKDTree
 
 from . import hololock_core
-from .seams import _compact, continue_charts, link_strength, precision_partition, stitch_charts
+from .seams import _compact, continue_charts, defrag_charts, link_strength, precision_partition, stitch_charts
 
 
 def build_surfel_graph(
@@ -155,6 +155,7 @@ def solve_hololock_stage2(
     features=None,
     use_precision_cuts=True,
     use_stitching=True,
+    use_defrag=True,
     min_chart_support=8,
 ) -> dict[str, Any]:
     """Run Stage 2 holonomy-locked winding solve and extract jump-free sheet IDs."""
@@ -348,6 +349,18 @@ def solve_hololock_stage2(
                 sheet_id = continue_charts(surfels, sheet_id, winding, uncut_u, uncut_v,
                                            uncut_strength, cut_u, cut_v)
                 diag["fringe_recovered"] = int((sheet_id >= 0).sum()) - before
+            if use_stitching and use_defrag:
+                sheet_id, (da, db), n_defrag = defrag_charts(
+                    surfels, sheet_id, winding, features["prob"], features["ct_smooth"],
+                    cut_u, cut_v,
+                )
+                diag["defrag_merges"] = int(n_defrag)
+                if len(da):
+                    c_eu = np.r_[c_eu, da]
+                    c_ev = np.r_[c_ev, db]
+                    c_ek = np.r_[c_ek, np.zeros(len(da), c_ek.dtype)]
+                    c_ekind = np.r_[c_ekind, np.zeros(len(da), c_ekind.dtype)]
+                sheet_id = _compact(sheet_id, min_sheet_surfels)
             retained = (c_ekind != 0) | ((sheet_id[c_eu] >= 0) & (sheet_id[c_eu] == sheet_id[c_ev]))
             retained[:len(keep)] &= keep | (c_ekind[:len(keep)] != 0)
             c_eu, c_ev, c_ek, c_ekind = (x[retained] for x in (c_eu, c_ev, c_ek, c_ekind))

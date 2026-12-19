@@ -28,9 +28,9 @@ ROOT = Path(__file__).resolve().parents[1]
 _env_src = os.environ.get("HOLOLOCK_SRC")
 if _env_src:
     sys.path.insert(0, _env_src)
-if str(ROOT / "src") not in sys.path:
-    sys.path.append(str(ROOT / "src"))
-sys.path.append(str(ROOT))
+else:
+    sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT))
 
 from hololock.pipeline import run_hololock
 from ink_eval.herculex_runner import HERCULEX_COMMIT, run_real_herculex
@@ -300,23 +300,28 @@ def eval_one_scroll_ink(
     hx_res = run_real_herculex(name, ct, m7, umb, lo, stride=6, curl=1, voxel_um=voxel_um)
     hx_act = hx_res.sheet_id >= 0
 
-    # Sample exact isotropic 1.0-vx 17-layer stacks with smooth same-sheet MLS projection (fair apples-to-apples)!
+    # Sample exact isotropic 1.0-vx 17-layer stacks:
+    # - Keep unmodified baseline `upstream_herculex_fixed` identical to v0.3.1 (no fairing, no dom-sheet, no clamp)
     sv_hx, val_hx, st_hx = sample_17_layer_isotropic_voronoi(
         ct, q_xyz, hx_res.pos[hx_act], hx_res.normal[hx_act], hx_res.sheet_id[hx_act],
         adaptive_clamp=False, recto_snap=False, use_mls=True,
+        use_fairing=False, use_dominant_sheet=False,
     )
     sv_ns, val_ns, st_ns = sample_17_layer_isotropic_voronoi(
         ct, q_xyz, hl_pos, hl_nrm, hl_sid,
         adaptive_clamp=True, recto_snap=False, use_mls=True,
+        use_fairing=True, use_dominant_sheet=True, alpha=0.49,
     )
     sv_sn, val_sn, st_sn = sample_17_layer_isotropic_voronoi(
         ct, q_xyz, hl_pos, hl_nrm, hl_sid,
         adaptive_clamp=True, recto_snap=True, use_mls=True,
+        use_fairing=True, use_dominant_sheet=True, alpha=0.49, snap_smooth_sigma=12.0,
     )
-    # Also test HerculeX + HoloLock MLS + Recto-Snap + Voronoi (drop-in upgrade!)
+    # Drop-in upgrade: HerculeX + HoloLock fairing/MLS/recto-snap/Voronoi
     sv_hx_sn, val_hx_sn, st_hx_sn = sample_17_layer_isotropic_voronoi(
         ct, q_xyz, hx_res.pos[hx_act], hx_res.normal[hx_act], hx_res.sheet_id[hx_act],
         adaptive_clamp=True, recto_snap=True, use_mls=True,
+        use_fairing=False, use_dominant_sheet=True, alpha=0.49, snap_smooth_sigma=12.0,
     )
 
     common = val_hx & val_ns & val_sn & in_roi
@@ -404,7 +409,7 @@ def eval_one_scroll_ink(
     )
     print(f"\n[{name}]", json.dumps(report, indent=2))
     print(f"[{name} REVERSAL]", json.dumps(rev_report, indent=2))
-    return report, rev_report, (r_fwd, r_rev, h_ns_fwd, h_ns_rev, common)
+    return report, rev_report, (r_fwd, r_rev, h_sn_fwd, h_sn_rev, common)
 
 
 def main() -> None:
@@ -423,7 +428,7 @@ def main() -> None:
     st1 = stitch_multislab(
         "PHerc1447_w058", ct1, m71, umb1, lo1, float(meta1["voxel_um"]),
         slab_z=320, overlap_z=96, cell_stride=6, mesh_step_vx=3.0,
-        out_dir=DRIVE_OUT / "multislab_w058_v2",
+        out_dir=None,
     )
     (ROOT / "benchmarks" / "multislab_report_v2.json").write_text(json.dumps(st1["report"], indent=2))
     make_multislab_4col(fig_dir / "multislab_stitch_showcase.png", ct1, st1)
@@ -446,7 +451,7 @@ def main() -> None:
         q1, in1, r1_npz["sv"], ref_center=15,
         hl_pos=st1["pos"], hl_nrm=st1["nrm"], hl_sid=st1["sid"],
         fig_out=fig_dir / "ink_knockout_pherc1447_w058.png",
-        title="Wave C Ink Knockout #1 — PHerc1447 w058 (8.64 µm, Unseen Scroll, Same-Sheet MLS + Voronoi)",
+        title="Ink Knockout #1 — PHerc1447 w058 (8.64 µm, Unseen Scroll, Taubin + Dominant-Sheet MLS + Recto-Snap + Voronoi)",
     )
 
     # ---- Scroll 2: PHerc0841 w00 (famous unseen validation scroll w/ 2.4µm answer key!) ----
@@ -459,7 +464,7 @@ def main() -> None:
     st2 = stitch_multislab(
         "PHerc0841_w00", ct2, m72, umb2, lo2, float(meta2["voxel_um"]),
         slab_z=320, overlap_z=96, cell_stride=6, mesh_step_vx=3.0,
-        out_dir=DRIVE_OUT / "multislab_0841_w00",
+        out_dir=None,
     )
     r2_npz = np.load(DRIVE_DATA / "pherc0841_w00_ref_sv.npz")
     r0, r1, c0, c1 = int(r2_npz["r0"]), int(r2_npz["r1"]), int(r2_npz["c0"]), int(r2_npz["c1"])
@@ -480,7 +485,7 @@ def main() -> None:
         q2, in2, r2_npz["sv"], ref_center=14,
         hl_pos=st2["pos"], hl_nrm=st2["nrm"], hl_sid=st2["sid"],
         fig_out=fig_dir / "ink_knockout_pherc0841_w00.png",
-        title="Wave C Ink Knockout #2 — PHerc0841 w00 (9.37 µm, Unseen Validation Scroll + 2.4 µm Answer Key)",
+        title="Ink Knockout #2 — PHerc0841 w00 (9.37 µm, Unseen Scroll + 2.4 µm Answer Key, Zero Training)",
         extra_ak=ak_crop,
         ak_label="PHerc0841 w00 — 2.403 µm Answer Key",
     )
@@ -504,8 +509,8 @@ def main() -> None:
         panels = [
             (r_f, f"Ref — True Order\nFG-BG={rp['ref_true_order']['fg_minus_bg']:.3f} | AUC={rp['ref_true_order']['roc_auc']:.3f}", "#4a235a"),
             (r_r, f"Ref — Reversed Order\nFG-BG={rp['ref_reversed_order']['fg_minus_bg']:.3f} | AUC={rp['ref_reversed_order']['roc_auc']:.3f}", "#7a2020"),
-            (h_f, f"HoloLock — True Order\nFG-BG={rp['hololock_nosnap_true_order']['fg_minus_bg']:.3f} | AUC={rp['hololock_nosnap_true_order']['roc_auc']:.3f}", "#124e2b"),
-            (h_r, f"HoloLock — Reversed Order\nFG-BG={rp['hololock_nosnap_reversed_order']['fg_minus_bg']:.3f} | AUC={rp['hololock_nosnap_reversed_order']['roc_auc']:.3f}", "#7a2020"),
+            (h_f, f"HoloLock — True Order\nFG-BG={rp['hololock_rectosnap_true_order']['fg_minus_bg']:.3f} | AUC={rp['hololock_rectosnap_true_order']['roc_auc']:.3f}", "#124e2b"),
+            (h_r, f"HoloLock — Reversed Order\nFG-BG={rp['hololock_rectosnap_reversed_order']['fg_minus_bg']:.3f} | AUC={rp['hololock_rectosnap_reversed_order']['roc_auc']:.3f}", "#7a2020"),
         ]
         for ci, (img, ttl, fc) in enumerate(panels):
             ax = axes[ri, ci]
@@ -515,7 +520,7 @@ def main() -> None:
             if ci == 0:
                 ax.set_ylabel(label, fontsize=10.5, fontweight="bold")
     fig.suptitle(
-        "Forward vs Reversed CT-Layer-Order Control (Reader-V3 Single-Direction, Same-Sheet MLS + Voronoi Clamp)",
+        "Forward vs Reversed CT-Layer-Order Control (Reader-V3 Single-Direction, Taubin + Recto-Snap + Voronoi Clamp)",
         fontsize=13.0, fontweight="bold", y=0.985,
     )
     fig.subplots_adjust(left=0.04, right=0.99, top=0.885, bottom=0.025, wspace=0.08, hspace=0.22)

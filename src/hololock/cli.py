@@ -42,6 +42,22 @@ def main() -> None:
     p_val = sub.add_parser("validate-tifxyz", help="Audit VC3D-format tifxyz directory integrity")
     p_val.add_argument("path", type=str, help="Path to a tifxyz directory or parent folder")
 
+    p_ref = sub.add_parser(
+        "refine",
+        help="Refine any VC3D tifxyz directory with same-sheet MLS smoothing, optional CT recto-snap, and Voronoi anti-bleed stacks",
+    )
+    p_ref.add_argument("--tifxyz-dir", type=str, required=True, help="Input VC3D tifxyz directory or parent folder")
+    p_ref.add_argument("--ct-npz", type=str, help="Local .npz containing 3D 'ct' array [Z,Y,X]")
+    p_ref.add_argument("--meta-json", type=str, help="Optional metadata JSON providing lo_xyz for --ct-npz")
+    p_ref.add_argument("--ct-zarr", type=str, help="S3 relative path to CT Zarr array level")
+    p_ref.add_argument("--lo-xyz", type=float, nargs=3, help="Crop origin [x y z] in full-resolution voxels")
+    p_ref.add_argument("--size-xyz", type=int, nargs=3, help="Crop size [sx sy sz] for --ct-zarr")
+    p_ref.add_argument("--out-dir", type=str, required=True, help="Output directory for refined tifxyz/, stacks/, previews/, and refine_report.json")
+    p_ref.add_argument("--recto-snap", action=argparse.BooleanOptionalAction, default=True, help="Enable CT recto-face snapping")
+    p_ref.add_argument("--half-layers", type=int, default=8, help="Half-depth in voxels; extracts 2*half_layers+1 layers")
+    p_ref.add_argument("--mls-k", type=int, default=12, help="Number of nearest same-sheet neighbors for MLS projection")
+    p_ref.add_argument("--mls-sigma", type=float, default=4.5, help="Gaussian kernel width (voxels) for MLS weighting")
+
     args = parser.parse_args()
 
     if args.cmd == "validate-tifxyz":
@@ -56,6 +72,57 @@ def main() -> None:
         print(json.dumps({"valid_count": ok_cnt, "total": len(dirs), "sheets": reports}, indent=2))
         if not dirs or ok_cnt != len(dirs):
             raise SystemExit(1)
+        return
+
+    if args.cmd == "refine":
+        from .refine import refine_tifxyz_directory
+
+        if bool(args.ct_npz) == bool(args.ct_zarr):
+            parser.error("Provide exactly one of --ct-npz or --ct-zarr")
+        if args.ct_npz:
+            with np.load(args.ct_npz) as data:
+                ct = data["ct"]
+            if args.lo_xyz is not None:
+                lo_xyz = np.array(args.lo_xyz, dtype=np.float32)
+            elif args.meta_json:
+                meta = json.loads(Path(args.meta_json).read_text())
+                lo_xyz = np.array(meta["lo_xyz"], dtype=np.float32)
+            else:
+                # Auto-detect sibling *_meta.json if present (e.g. X.npz -> X_meta.json)
+                p_npz = Path(args.ct_npz)
+                sib_meta = p_npz.with_name(f"{p_npz.stem}_meta.json")
+                if sib_meta.exists():
+                    meta = json.loads(sib_meta.read_text())
+                    lo_xyz = np.array(meta["lo_xyz"], dtype=np.float32)
+                else:
+                    lo_xyz = np.zeros(3, dtype=np.float32)
+        else:
+            if args.lo_xyz is None or args.size_xyz is None:
+                parser.error("--ct-zarr requires both --lo-xyz and --size-xyz")
+            try:
+                import numcodecs
+                from .fetch_data import fetch_zarr_crop
+            except ImportError:
+                parser.error("Install hololock[s3] for S3 refinement")
+            numcodecs.blosc.set_nthreads(1)
+            lo_xyz = np.array(args.lo_xyz, dtype=np.float32)
+            sx, sy, sz = args.size_xyz
+            if min(sx, sy, sz) <= 0 or (lo_xyz < 0).any():
+                parser.error("Expected positive dimensions and a non-negative crop origin")
+            lo_zyx = (int(lo_xyz[2]), int(lo_xyz[1]), int(lo_xyz[0]))
+            hi_zyx = (lo_zyx[0] + sz, lo_zyx[1] + sy, lo_zyx[2] + sx)
+            ct = fetch_zarr_crop(args.ct_zarr, lo_zyx, hi_zyx)
+        report = refine_tifxyz_directory(
+            tifxyz_dir=args.tifxyz_dir,
+            ct=ct,
+            lo_xyz=lo_xyz,
+            out_dir=args.out_dir,
+            recto_snap=bool(args.recto_snap),
+            half_layers=int(args.half_layers),
+            mls_k=int(args.mls_k),
+            mls_sigma=float(args.mls_sigma),
+        )
+        print(json.dumps(report, indent=2))
         return
 
     out = Path(args.out_dir)
