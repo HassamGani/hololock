@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 from pathlib import Path
 
@@ -21,7 +22,7 @@ SCROLL_LABELS = {
 }
 
 
-def make_cross_sections(metrics_by: dict) -> None:
+def make_cross_sections(metrics_by: dict, results_dir: Path) -> None:
     import sys
 
     sys.path.insert(0, str(ROOT / "src"))
@@ -46,7 +47,7 @@ def make_cross_sections(metrics_by: dict) -> None:
         wids, n_wraps = cluster_gt_patches_into_wraps(pts, pid, np_)
         sl_gt = np.abs(pts[:, 2] - z_mid) <= 1.5
 
-        vis = np.load(ROOT / "benchmarks" / "vis_cache" / f"{sc}_vis.npz")
+        vis = np.load(results_dir / "vis_cache" / f"{sc}_vis.npz")
 
         ax = axes[r, 0]
         ax.imshow(ct[z_mid], cmap="gray", vmin=vmin, vmax=vmax)
@@ -102,12 +103,12 @@ def make_cross_sections(metrics_by: dict) -> None:
     )
     plt.tight_layout(rect=[0, 0, 1, 0.985])
     out = ROOT / "docs" / "figures" / "cross_sections_4scrolls.png"
-    plt.savefig(out, dpi=150)
+    plt.savefig(out, dpi=110)
     plt.close(fig)
     print(f"Saved {out}")
 
 
-def make_flattened_strips(metrics_by: dict) -> None:
+def make_flattened_strips(metrics_by: dict, results_dir: Path) -> None:
     fig, axes = plt.subplots(4, 3, figsize=(14.5, 13.5), dpi=150)
     col_titles = [
         "Baseline A: m7 + GrowPatch (Fixed Slab)",
@@ -115,7 +116,7 @@ def make_flattened_strips(metrics_by: dict) -> None:
         "HoloLock (Ours, Voronoi-Clamped Slab)",
     ]
     for r, sc in enumerate(SCROLLS):
-        vis = np.load(ROOT / "benchmarks" / "vis_cache" / f"{sc}_vis.npz")
+        vis = np.load(results_dir / "vis_cache" / f"{sc}_vis.npz")
         for c, (tag, mname) in enumerate(
             [
                 ("A", "BaselineA_m7_GrowPatch"),
@@ -196,6 +197,7 @@ def make_summary_bars(all_metrics: list[dict]) -> None:
                 h = b.get_height()
                 fmt = f"{h:.2f}" if scale == 1.0 and h < 1.0 else (f"{h:.1f}" if h >= 10 else f"{h:.2f}")
                 ax.text(b.get_x() + b.get_width() / 2, h, fmt, ha="center", va="bottom", fontsize=6.4, rotation=0)
+        ax.margins(y=0.14)
         ax.set_title(title, fontsize=11, fontweight="bold", pad=8)
         ax.set_xticks(x)
         ax.set_xticklabels(x_labels, fontsize=9)
@@ -221,6 +223,12 @@ def make_ablation_chart(all_metrics: list[dict]) -> None:
     metrics_by = {(m["scroll"], m["method"]): m for m in all_metrics}
     variants = [
         ("HoloLock", "Full HoloLock", "#1f8a52"),
+        ("Abl_no_Stitching", "w/o Stitches", "#11778a"),
+        ("Abl_no_PrecisionCuts", "w/o Precision Cuts", "#31638b"),
+        ("Abl_no_SupportFloor", "w/o Support Floor", "#2c7bba"),
+        ("Abl_step_3vx", "3 vx Step", "#945274"),
+        ("Abl_no_ChartPartition", "w/o Chart\nPartition", "#20639b"),
+        ("Abl_no_CT_refine", "w/o CT Peak\nRefinement", "#985db2"),
         ("Abl_no_CT_enhance", "w/o CT Hessian\nEnhance", "#5b8fa8"),
         ("Abl_no_JunctionGate", "w/o Junction\nRisk Gate", "#8b6fa8"),
         ("Abl_no_HodgeHolonomy", "w/o Hodge+Cycle\nHolonomy", "#c95b4c"),
@@ -231,7 +239,7 @@ def make_ablation_chart(all_metrics: list[dict]) -> None:
     if len(present) < 3:
         return
 
-    fig, axes = plt.subplots(1, 4, figsize=(16.5, 4.8), dpi=150)
+    fig, axes = plt.subplots(1, 4, figsize=(23, 6.1), dpi=150)
     panels = [
         ("sheet_jump_rate", "Sheet-Jump Rate (%) ↓", 100.0),
         ("gt_recall_2vx", "GT Recall @ 2 vx (%) ↑", 100.0),
@@ -247,7 +255,7 @@ def make_ablation_chart(all_metrics: list[dict]) -> None:
             h = b.get_height()
             ax.text(b.get_x() + b.get_width() / 2, h, f"{h:.2f}", ha="center", va="bottom", fontsize=7.5, fontweight="bold")
         ax.set_xticks(x)
-        ax.set_xticklabels([lbl for _, lbl, _ in present], fontsize=7.3, rotation=22, ha="right")
+        ax.set_xticklabels([lbl for _, lbl, _ in present], fontsize=7.3, rotation=55, ha="right")
         ax.set_title(title, fontsize=10.5, fontweight="bold")
         ax.grid(axis="y", alpha=0.28, linestyle="--")
         ax.set_axisbelow(True)
@@ -263,12 +271,15 @@ def make_ablation_chart(all_metrics: list[dict]) -> None:
 
 
 def main() -> None:
-    results_path = ROOT / "benchmarks" / "results.json"
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--results-dir", type=Path, default=ROOT / "benchmarks")
+    args = parser.parse_args()
+    results_path = args.results_dir / "results.json"
     all_metrics = json.loads(results_path.read_text())
     metrics_by = {(m["scroll"], m["method"]): m for m in all_metrics}
     (ROOT / "docs" / "figures").mkdir(parents=True, exist_ok=True)
-    make_cross_sections(metrics_by)
-    make_flattened_strips(metrics_by)
+    make_cross_sections(metrics_by, args.results_dir)
+    make_flattened_strips(metrics_by, args.results_dir)
     make_summary_bars(all_metrics)
     make_ablation_chart(all_metrics)
 

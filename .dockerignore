@@ -1,0 +1,11 @@
+**
+!LICENSE
+!MANIFEST.in
+!README.md
+!pyproject.toml
+!setup.py
+!src/
+src/**
+!src/**/*.py
+!src/**/*.hpp
+!src/**/*.cpp

@@ -14,10 +14,8 @@ import os
 from pathlib import Path
 from typing import Any
 
-import fsspec
 import numcodecs
 import numpy as np
-import pyarrow.parquet as pq
 import requests
 
 S3_BASE = "https://vesuvius-challenge-open-data.s3.us-east-1.amazonaws.com"
@@ -178,6 +176,9 @@ def fetch_atlas_gt_for_benchmarks(
     boxes: dict[str, tuple[np.ndarray, np.ndarray]],
 ) -> None:
     """Stream matching rows from ATLAS-15k parquet shards via HTTP range requests."""
+    import fsspec
+    import pyarrow.parquet as pq
+
     rows = json.loads(index_path.read_text())
     wanted_by_shard: dict[int, list[dict[str, Any]]] = {}
     for r in rows:

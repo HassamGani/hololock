@@ -2,18 +2,17 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import sys
 from pathlib import Path
 
-import numpy as np
+for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "VECLIB_MAXIMUM_THREADS"):
+    os.environ[variable] = "1"
 
-# Enforce <= 4 CPU threads
-os.environ.setdefault("OMP_NUM_THREADS", "4")
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "4")
-os.environ.setdefault("MKL_NUM_THREADS", "4")
-os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "4")
+import numpy as np
+from scipy.ndimage import label
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -28,8 +27,7 @@ from hololock.tifxyz_io import validate_tifxyz
 SCROLLS = ["PHerc0125", "PHerc0800", "PHerc1203", "PHerc0358"]
 
 
-def load_scroll(name: str):
-    cache = ROOT / "data" / "cache"
+def load_scroll(name: str, cache=ROOT / "data" / "cache"):
     d = np.load(cache / f"{name}.npz")
     ct, m7 = d["ct"], d["m7"]
     meta = json.loads((cache / f"{name}_meta.json").read_text())
@@ -61,9 +59,13 @@ def summarize_row(m: dict) -> str:
 
 
 def main() -> None:
-    out_dir = ROOT / "benchmarks"
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--fast", action="store_true", help="Skip ablations")
+    parser.add_argument("--output-dir", type=Path, help="Root for results, visualization cache and exports")
+    args = parser.parse_args()
+    out_dir = args.output_dir or ROOT / "benchmarks"
     out_dir.mkdir(parents=True, exist_ok=True)
-    tif_root = ROOT / "outputs" / "tifxyz"
+    tif_root = (args.output_dir or ROOT / "outputs") / "tifxyz"
     tif_root.mkdir(parents=True, exist_ok=True)
 
     all_metrics = []
@@ -71,7 +73,7 @@ def main() -> None:
     vis_dir = out_dir / "vis_cache"
     vis_dir.mkdir(parents=True, exist_ok=True)
 
-    run_ablations = "--fast" not in sys.argv
+    run_ablations = not args.fast
 
     for sc in SCROLLS:
         print(f"\n==================== {sc} ====================")
@@ -95,8 +97,30 @@ def main() -> None:
             ),
         ]
         if run_ablations:
+            for tag, options in [
+                ("Abl_no_Stitching", dict(use_stitching=False)),
+                ("Abl_no_PrecisionCuts", dict(use_precision_cuts=False)),
+                ("Abl_no_SupportFloor", dict(min_chart_support=0)),
+                ("Abl_step_3vx", dict(mesh_step_vx=3.0)),
+            ]:
+                configs.append((tag, lambda tag=tag, options=options: run_hololock(
+                    sc, ct, m7, umb, lo, cell_stride=6, method_name=tag, **options)))
             configs.extend(
                 [
+                    (
+                        "Abl_no_ChartPartition",
+                        lambda: run_hololock(
+                            sc, ct, m7, umb, lo, cell_stride=6,
+                            use_chart_partition=False, method_name="Abl_no_ChartPartition"
+                        ),
+                    ),
+                    (
+                        "Abl_no_CT_refine",
+                        lambda: run_hololock(
+                            sc, ct, m7, umb, lo, cell_stride=6,
+                            use_ct_refine=False, method_name="Abl_no_CT_refine"
+                        ),
+                    ),
                     (
                         "Abl_no_CT_enhance",
                         lambda: run_hololock(
@@ -138,6 +162,12 @@ def main() -> None:
         vis_save = {}
         for tag, fn in configs:
             res = fn()
+            if tag not in ("A", "B"):
+                if not np.array_equal(res.winding[res.edge_v] - res.winding[res.edge_u], res.edge_k):
+                    raise ValueError(f"{sc} inconsistent winding")
+            if tag == "HoloLock":
+                if any(label(g["valid"])[1] != 1 for g in res.grids):
+                    raise ValueError(f"{sc} disconnected mesh")
             metrics = evaluate_result(res, gt_pts, gt_pid, gt_wids, n_wraps, v_um)
             all_metrics.append(metrics)
             print(" ", summarize_row(metrics))
@@ -181,6 +211,8 @@ def main() -> None:
                 if chk["ok"]:
                     ok_cnt += 1
                     min_z_all = min(min_z_all, chk["min_z"])
+        if ok_cnt != 40 or len(sc_tifs) != 40:
+            raise ValueError(f"{sc} expected 40 valid exports, found {ok_cnt}/{len(sc_tifs)}")
         print(f"  [tifxyz audit] {ok_cnt}/{len(sc_tifs)} valid VC3D dirs, min_Z={min_z_all:.1f} > 0")
 
     res_path = out_dir / "results.json"

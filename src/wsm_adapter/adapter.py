@@ -520,6 +520,7 @@ def trace_wsm_cube(
     st_zero = (zero_view,) * 6
     features_wsm = {
         "prob": wsm.band_p.astype(np.float32),
+        "ct_smooth": (wsm.ct.astype(np.float32) if wsm.ct is not None else wsm.band_p.astype(np.float32)),
         "st_j": st_zero,
         "st_f": st_zero,
         "junction_risk": zero_view,
@@ -535,6 +536,7 @@ def trace_wsm_cube(
         use_coupled_opt=use_coupled_opt,
         d_min_vx=d_min_vx,
         use_mps=use_mps,
+        use_ct_refine=False,
     )
 
     # Stage 4: Adaptive Voronoi-clamped slab rendering (using CT if supplied, else band_p preview)

@@ -1,6 +1,6 @@
 // HoloLock C++20 Core: Discrete Cycle Holonomy, Iterative Defect Cutting, and
-// Exact Push-Relabel / Dinic Minimum-Cut L1 Integer Winding Solver.
-// MIT License. Max 4 threads (configurable).
+// Exact Dinic Minimum-Cut L1 Integer Winding Solver.
+// MIT License. Max 4 threads.
 
 #include <pybind11/numpy.h>
 #include <pybind11/pybind11.h>
@@ -16,6 +16,11 @@
 #include <utility>
 #include <vector>
 
+#include "crest.hpp"
+#include "charts.hpp"
+#include "mesh.hpp"
+#include "graph.hpp"
+
 namespace py = pybind11;
 
 namespace {
@@ -29,12 +34,14 @@ struct DinicEdge {
 
 class Dinic {
 public:
-    explicit Dinic(int n) : n_(n), adj_(n), level_(n), it_(n) {}
+    explicit Dinic(int n) : adj_(n), level_(n), it_(n), queue_(n) {}
 
-    void add_edge(int u, int v, int64_t cap) {
+    void reserve(int node, int count) { adj_[node].reserve(count); }
+
+    void add_edge(int u, int v, int64_t cap, int64_t back = 0) {
         if (cap <= 0) return;
         DinicEdge a{v, static_cast<int>(adj_[v].size()), cap};
-        DinicEdge b{u, static_cast<int>(adj_[u].size()), 0};
+        DinicEdge b{u, static_cast<int>(adj_[u].size()), back};
         adj_[u].push_back(a);
         adj_[v].push_back(b);
     }
@@ -51,41 +58,30 @@ public:
         return flow;
     }
 
-    std::vector<uint8_t> source_side(int s) const {
-        std::vector<uint8_t> vis(n_, 0);
-        std::queue<int> q;
-        vis[s] = 1;
-        q.push(s);
-        while (!q.empty()) {
-            int u = q.front();
-            q.pop();
-            for (const auto& e : adj_[u]) {
-                if (e.cap > 0 && !vis[e.to]) {
-                    vis[e.to] = 1;
-                    q.push(e.to);
-                }
-            }
-        }
+    std::vector<uint8_t> source_side() const {
+        // The terminating BFS has visited the entire residual source side.
+        std::vector<uint8_t> vis(level_.size());
+        for (size_t i = 0; i < vis.size(); ++i) vis[i] = level_[i] >= 0;
         return vis;
     }
 
 private:
     bool bfs(int s, int t) {
         std::fill(level_.begin(), level_.end(), -1);
-        std::queue<int> q;
         level_[s] = 0;
-        q.push(s);
-        while (!q.empty()) {
-            int u = q.front();
-            q.pop();
+        int end = 0;
+        queue_[end++] = s;
+        for (int start = 0; start < end; ++start) {
+            int u = queue_[start];
             for (const auto& e : adj_[u]) {
                 if (e.cap > 0 && level_[e.to] < 0) {
                     level_[e.to] = level_[u] + 1;
-                    q.push(e.to);
+                    if (e.to == t) return true;
+                    queue_[end++] = e.to;
                 }
             }
         }
-        return level_[t] >= 0;
+        return false;
     }
 
     int64_t dfs(int u, int t, int64_t pushed) {
@@ -101,14 +97,126 @@ private:
                 }
             }
         }
+        level_[u] = -1;
         return 0;
     }
 
-    int n_;
     std::vector<std::vector<DinicEdge>> adj_;
     std::vector<int> level_;
-    std::vector<int> it_;
+    std::vector<int> it_, queue_;
 };
+
+py::tuple decouple_necks(
+    const graph::Array<float>& positions, const graph::Array<float>& normals,
+    const graph::Array<int32_t>& edge_u, const graph::Array<int32_t>& edge_v,
+    const graph::Array<float>& caps, const graph::Array<bool>& merge,
+    int max_rounds, int min_patch_size
+) {
+    auto p = graph::vectors(positions), normal = graph::vectors(normals);
+    int n = int(p.size()), m = graph::check_edges(n, edge_u, edge_v, caps, merge);
+    if (normal.size() != p.size()) throw py::value_error("Expected one normal per surfel");
+    for (auto v : normal) if (v.norm2() > 1.01f) throw py::value_error("Expected unit normals");
+    auto u = edge_u.data(), v = edge_v.data();
+    py::array_t<bool> output(m);
+    bool* active = output.mutable_data();
+    std::copy_n(merge.data(), m, active);
+
+    // Splitting patches only removes candidate neighbors. Cache the outward
+    // collisions once, then take the closest one still in the same patch.
+    graph::SpatialIndex spatial(p, 10.f);
+    std::vector<std::vector<std::pair<float,int>>> hits(n);
+    graph::parallel_nodes(n, [&](int i) {
+        spatial.visit(p[i], normal[i]*26.f, 3.61f, [&](int j) {
+            auto diff = p[j] - p[i];
+            float proj = diff.dot(normal[i]), d2 = diff.norm2();
+            if (proj < 4.2f || proj > 26.f || d2 > 26.f*26.f || d2-proj*proj > 3.6f*3.6f) return;
+            if (normal[i].dot(normal[j]) >= .72f) hits[i].emplace_back(proj,j);
+        });
+        std::sort(hits[i].begin(), hits[i].end());
+    });
+
+    std::vector<int> root(n), local(n);
+    auto find = [&](int a) {
+        while (root[a] != a) {
+            root[a] = root[root[a]];
+            a = root[a];
+        }
+        return a;
+    };
+    std::vector<std::vector<int>> members(n), edges(n);
+    std::vector<int8_t> seed(n);
+    int total = 0;
+    for (int rd = 0; rd < max_rounds; ++rd) {
+        std::iota(root.begin(), root.end(), 0);
+        for (int e = 0; e < m; ++e) if (active[e]) {
+            int a = find(u[e]), b = find(v[e]);
+            root[b] = a;
+        }
+        for (int i = 0; i < n; ++i) {
+            members[i].clear();
+            edges[i].clear();
+            seed[i] = 0;
+        }
+        for (int i = 0; i < n; ++i) {
+            root[i] = find(i);
+            auto& row = members[root[i]];
+            local[i] = int(row.size());
+            row.push_back(i);
+        }
+        for (int e = 0; e < m; ++e) if (active[e]) edges[root[u[e]]].push_back(e);
+        int previous = total;
+        for (int r = 0; r < n; ++r) {
+            const auto& nodes = members[r];
+            int size = int(nodes.size());
+            if (size < min_patch_size || edges[r].empty()) continue;
+            int first = -1;
+            for (int j = 0; j < size; j += std::max(1, size/450)) {
+                int a = nodes[j];
+                if (seed[a] == -1) continue;
+                for (auto hit : hits[a]) {
+                    int b = hit.second;
+                    if (root[b] != r) continue;
+                    if (seed[b] != 1) {
+                        seed[a] = 1;
+                        seed[b] = -1;
+                        if (first < 0) first = a;
+                    }
+                    break;
+                }
+            }
+            if (first < 0) continue;
+            int source = size, sink = size + 1;
+            Dinic cut(size+2);
+            std::vector<int> degrees(size);
+            for (int e : edges[r]) {
+                ++degrees[local[u[e]]];
+                ++degrees[local[v[e]]];
+            }
+            for (int i = 0; i < size; ++i) cut.reserve(i, degrees[i] + 1);
+            for (int e : edges[r]) {
+                int a = local[u[e]], b = local[v[e]];
+                if (a == b) continue;
+                int64_t cap = std::max<int64_t>(1, std::llround(caps.data()[e]*1000.0));
+                cut.add_edge(a, b, cap, cap);
+            }
+            constexpr auto inf = std::numeric_limits<int64_t>::max()/16;
+            int src = 0, dst = 0;
+            for (int a : nodes) {
+                if (!seed[a] || (p[a]-p[first]).norm2() > 38*38) continue;
+                if (seed[a] > 0 && src++ < 18) cut.add_edge(source, local[a], inf);
+                if (seed[a] < 0 && dst++ < 18) cut.add_edge(local[a], sink, inf);
+            }
+            cut.max_flow(source, sink);
+            auto side = cut.source_side();
+            for (int e : edges[r]) if (side[local[u[e]]] != side[local[v[e]]]) {
+                active[e] = false;
+                ++total;
+            }
+        }
+        if (total == previous) break;
+    }
+    return py::make_tuple(output,total);
+}
 
 // One exact unit-step (+1 or -1) submodular min-cut pass.
 // Returns number of variables moved.
@@ -144,8 +252,7 @@ int unit_cut_pass(
             unary[v] -= w;
             unary[u] += w;
         } else {
-            d.add_edge(u, v, w);
-            d.add_edge(v, u, w);
+            d.add_edge(u, v, w, w);
         }
     }
 
@@ -167,7 +274,7 @@ int unit_cut_pass(
 
     int64_t cut = d.max_flow(S, T);
     if (cut >= triv) return 0;
-    auto side = d.source_side(S);
+    auto side = d.source_side();
     int moved = 0;
     for (int i = 0; i < n; ++i) {
         if (i != anchor_node && side[i]) {
@@ -299,7 +406,7 @@ std::vector<int32_t> solve_l1_internal(
 struct AdjItem {
     int to;
     int eid;
-    int8_t k;  // signed winding delta from u -> to
+    int32_t k;  // signed winding delta from u -> to
 };
 
 py::dict holonomy_lock_cpp(
@@ -312,7 +419,7 @@ py::dict holonomy_lock_cpp(
     int max_rounds,
     float res_weight
 ) {
-    int m = static_cast<int>(edge_u.size());
+    int m = graph::check_edges(n_nodes, edge_u, edge_v, edge_k, edge_w, hodge_res);
     const int32_t* pu = edge_u.data();
     const int32_t* pv = edge_v.data();
     const int32_t* pk = edge_k.data();
@@ -327,8 +434,9 @@ py::dict holonomy_lock_cpp(
             alive[e] = 0;
             continue;
         }
-        adj[u].push_back({v, e, static_cast<int8_t>(pk[e])});
-        adj[v].push_back({u, e, static_cast<int8_t>(-pk[e])});
+        if (pk[e] == std::numeric_limits<int32_t>::min()) throw py::value_error("Invalid edge winding");
+        adj[u].push_back({v, e, pk[e]});
+        adj[v].push_back({u, e, -pk[e]});
     }
     for (int u = 0; u < n_nodes; ++u) {
         std::sort(adj[u].begin(), adj[u].end(), [](const AdjItem& a, const AdjItem& b) {
@@ -336,164 +444,96 @@ py::dict holonomy_lock_cpp(
         });
     }
 
-    auto find_edge = [&](int u, int v) -> const AdjItem* {
-        const auto& row = adj[u];
-        auto it = std::lower_bound(row.begin(), row.end(), v, [](const AdjItem& a, int val) {
-            return a.to < val;
-        });
-        if (it != row.end() && it->to == v && alive[it->eid]) return &(*it);
-        return nullptr;
+    struct Cycle {
+        std::array<int,4> edges;
+        bool bad;
     };
-
-    int total_cut = 0;
+    std::vector<Cycle> cycles;
+    std::vector<int> bad_cnt(m), good_cnt(m);
     int init_bad_tri = 0, init_bad_quad = 0;
-    int final_bad_tri = 0, final_bad_quad = 0;
     int init_tot_tri = 0, init_tot_quad = 0;
+    std::vector<int> mark(n_nodes, -1), mark_e1(n_nodes), mark_k1(n_nodes);
+    for (int u = 0; u < n_nodes; ++u) {
+        const auto& nu = adj[u];
+        for (size_t i = 0; i < nu.size(); ++i) {
+            const auto& uv = nu[i];
+            int v = uv.to;
+            if (v <= u) continue;
+            for (const auto& vx : adj[v]) {
+                if (vx.to <= u) continue;
+                mark[vx.to] = uv.eid;
+                mark_e1[vx.to] = vx.eid;
+                mark_k1[vx.to] = vx.k;
+            }
+            for (size_t j = i+1; j < nu.size(); ++j) {
+                const auto& uw = nu[j];
+                int w = uw.to;
+                if (w == v) continue;
+                if (mark[w] == uv.eid) {
+                    bool bad = int64_t(uv.k) + mark_k1[w] != uw.k;
+                    ++init_tot_tri;
+                    init_bad_tri += bad;
+                    cycles.push_back({{uv.eid, uw.eid, mark_e1[w], -1}, bad});
+                }
+                // The smallest node need not itself touch the ray.
+                for (const auto& wx : adj[w]) {
+                    int x = wx.to;
+                    if (x <= u || mark[x] != uv.eid) continue;
+                    if (!(uv.k || mark_k1[x] || uw.k || wx.k)) continue;
+                    bool bad = int64_t(uv.k) + mark_k1[x] != int64_t(uw.k) + wx.k;
+                    ++init_tot_quad;
+                    init_bad_quad += bad;
+                    cycles.push_back({{uv.eid, uw.eid, mark_e1[x], wx.eid}, bad});
+                }
+            }
+        }
+    }
 
-    std::vector<int32_t> bad_cnt(m, 0), good_cnt(m, 0);
-    std::vector<float> bad_res(m, 0.0f);
-    // Helper timestamp array for fast 4-cycle lookup
-    std::vector<int> mark(n_nodes, -1);
-    std::vector<int> mark_e1(n_nodes, -1);
-    std::vector<int8_t> mark_k1(n_nodes, 0);
+    // An edge deletion can only destroy existing cycles. Only cycles sharing
+    // an edge with an initial defect can ever influence a cut score.
+    for (const auto& c : cycles) if (c.bad)
+        for (int e : c.edges) if (e >= 0) bad_cnt[e] = 1;
+    std::erase_if(cycles, [&](const Cycle& c) {
+        for (int e : c.edges) if (e >= 0 && bad_cnt[e]) return false;
+        return true;
+    });
 
-    int rounds_run = 0;
-    for (int rd = 0; rd < max_rounds; ++rd) {
-        ++rounds_run;
+    int rounds_run = 0, total_cut = 0;
+    int final_bad_tri = 0, final_bad_quad = 0;
+    std::vector<std::pair<float,int>> candidates;
+    for (;;) {
         std::fill(bad_cnt.begin(), bad_cnt.end(), 0);
         std::fill(good_cnt.begin(), good_cnt.end(), 0);
-        int tot_tri = 0, bad_tri = 0;
-        int tot_quad = 0, bad_quad = 0;
-
-        // 1. Enumerate ALL triangles (3-cycles)
-        for (int u = 0; u < n_nodes; ++u) {
-            const auto& nu = adj[u];
-            int du = static_cast<int>(nu.size());
-            for (int i = 0; i < du; ++i) {
-                if (nu[i].to <= u || !alive[nu[i].eid]) continue;
-                int v = nu[i].to;
-                int euv = nu[i].eid;
-                int8_t kuv = nu[i].k;
-                for (int j = i + 1; j < du; ++j) {
-                    if (!alive[nu[j].eid]) continue;
-                    int w = nu[j].to;
-                    const AdjItem* e_vw = find_edge(v, w);
-                    if (!e_vw) continue;
-                    int euw = nu[j].eid;
-                    int evw = e_vw->eid;
-                    int hol = static_cast<int>(kuv) + e_vw->k - nu[j].k;
-                    ++tot_tri;
-                    if (hol != 0) {
-                        ++bad_tri;
-                        bad_cnt[euv] += 2;  // Triangles carry strong local signal
-                        bad_cnt[euw] += 2;
-                        bad_cnt[evw] += 2;
-                    } else {
-                        good_cnt[euv]++;
-                        good_cnt[euw]++;
-                        good_cnt[evw]++;
-                    }
-                }
-            }
+        final_bad_tri = final_bad_quad = 0;
+        for (const auto& c : cycles) {
+            auto [a,b,d,e] = c.edges;
+            if (!alive[a] || !alive[b] || !alive[d] || (e >= 0 && !alive[e])) continue;
+            if (c.bad) ++(e < 0 ? final_bad_tri : final_bad_quad);
+            auto& counts = c.bad ? bad_cnt : good_cnt;
+            int weight = c.bad && e < 0 ? 2 : 1;
+            counts[a] += weight;
+            counts[b] += weight;
+            counts[d] += weight;
+            if (e >= 0) counts[e] += weight;
         }
-
-        // 2. Enumerate ALL 4-cycles touching at least one ray edge (k != 0)
-        //    (these are the exact sheet-ray-sheet-ray plaquettes where Y-junctions hide!)
-        int stamp = 0;
-        for (int u = 0; u < n_nodes; ++u) {
-            const auto& nu = adj[u];
-            bool has_alive_ray = false;
-            for (const auto& a : nu) {
-                if (alive[a.eid] && a.k != 0) {
-                    has_alive_ray = true;
-                    break;
-                }
-            }
-            if (!has_alive_ray) continue;
-            // For every v > u adjacent to u, mark neighbors x > u of v
-            for (const auto& a_uv : nu) {
-                int v = a_uv.to;
-                if (v <= u || !alive[a_uv.eid]) continue;
-                ++stamp;
-                // Record paths u -> v -> x
-                for (const auto& a_vx : adj[v]) {
-                    int x = a_vx.to;
-                    if (x <= u || !alive[a_vx.eid]) continue;
-                    mark[x] = stamp;
-                    mark_e1[x] = a_vx.eid;
-                    mark_k1[x] = a_vx.k;
-                }
-                // Match with paths u -> w -> x where w > v
-                for (const auto& a_uw : nu) {
-                    int w = a_uw.to;
-                    if (w <= v || !alive[a_uw.eid]) continue;
-                    // Only count mixed or ray-containing 4-cycles
-                    for (const auto& a_wx : adj[w]) {
-                        int x = a_wx.to;
-                        if (x <= u || !alive[a_wx.eid]) continue;
-                        if (mark[x] != stamp) continue;
-                        if (a_uv.k == 0 && mark_k1[x] == 0 && a_uw.k == 0 && a_wx.k == 0) continue;
-                        int hol = static_cast<int>(a_uv.k) + mark_k1[x] - a_wx.k - a_uw.k;
-                        ++tot_quad;
-                        int e1 = a_uv.eid, e2 = mark_e1[x], e3 = a_uw.eid, e4 = a_wx.eid;
-                        if (hol != 0) {
-                            ++bad_quad;
-                            bad_cnt[e1]++;
-                            bad_cnt[e2]++;
-                            bad_cnt[e3]++;
-                            bad_cnt[e4]++;
-                        } else {
-                            good_cnt[e1]++;
-                            good_cnt[e2]++;
-                            good_cnt[e3]++;
-                            good_cnt[e4]++;
-                        }
-                    }
-                }
-            }
-        }
-
-        if (rd == 0) {
-            init_tot_tri = tot_tri;
-            init_tot_quad = tot_quad;
-            init_bad_tri = bad_tri;
-            init_bad_quad = bad_quad;
-        }
-        final_bad_tri = bad_tri;
-        final_bad_quad = bad_quad;
-
-        if (bad_tri == 0 && bad_quad == 0) break;
-
-        // Score edges involved in non-zero holonomy cycles
-        std::vector<std::pair<float, int>> cand;
-        cand.reserve(m / 4);
+        if (rounds_run >= max_rounds) break;
+        ++rounds_run;
+        if (!final_bad_tri && !final_bad_quad) break;
+        candidates.clear();
         for (int e = 0; e < m; ++e) {
-            if (!alive[e] || bad_cnt[e] == 0) continue;
-            float res = std::fabs(pr[e]);
-            float conf = std::max(0.02f, pw[e]);
-            float support = 1.0f + 0.35f * static_cast<float>(good_cnt[e]);
-            // Prioritize cutting low-confidence edges with high bad-cycle count and high Hodge curl residual!
-            float score = (static_cast<float>(bad_cnt[e]) / support) * (1.0f + res_weight * res) / (conf + 0.08f);
-            cand.push_back({score, e});
+            if (!bad_cnt[e]) continue;
+            float support = 1.f + .35f * good_cnt[e];
+            float score = bad_cnt[e] / support * (1.f + res_weight * std::abs(pr[e]))
+                          / (std::max(.02f, pw[e]) + .08f);
+            candidates.emplace_back(score, e);
         }
-        if (cand.empty()) break;
-        std::sort(cand.begin(), cand.end(), [](const auto& a, const auto& b) {
-            return a.first > b.first;
-        });
-
-        // Cut a small top batch of highest-defect edges per round (adaptive, greedy vertex-cover style:
-        // don't cut two edges only sharing already-resolved cycles? Simple conservative batch = max(1, min(64, 4% of bad edges))).
-        int batch = std::max(1, std::min(64, static_cast<int>(cand.size() * 0.05) + 1));
-        int cut_this = 0;
-        for (int i = 0; i < batch && i < static_cast<int>(cand.size()); ++i) {
-            int e = cand[i].second;
-            if (alive[e]) {
-                alive[e] = 0;
-                ++cut_this;
-                ++total_cut;
-            }
-        }
-        if (cut_this == 0) break;
+        int batch = std::min(64, int(candidates.size()/20) + 1);
+        std::partial_sort(candidates.begin(), candidates.begin()+batch, candidates.end(),
+            [](const auto& a, const auto& b) {
+                return a.first == b.first ? a.second < b.second : a.first > b.first;
+            });
+        for (int i = 0; i < batch; ++i) alive[candidates[i].second] = 0;
+        total_cut += batch;
     }
 
     py::array_t<uint8_t> out_alive(m);
@@ -522,7 +562,7 @@ py::array_t<int32_t> solve_l1_winding_cpp(
     py::array_t<float, py::array::c_style | py::array::forcecast> edge_w,
     int max_iters
 ) {
-    int m = static_cast<int>(edge_u.size());
+    int m = graph::check_edges(n_nodes, edge_u, edge_v, edge_k, edge_w);
     std::vector<int64_t> iw(m);
     const float* fw = edge_w.data();
     for (int i = 0; i < m; ++i) {
@@ -546,7 +586,7 @@ py::dict solve_herculex_reweighted_cpp(
     int max_iters,
     uint64_t seed
 ) {
-    int m = static_cast<int>(edge_u.size());
+    int m = graph::check_edges(n_nodes, edge_u, edge_v, edge_k, edge_w);
     const float* fw = edge_w.data();
     const int32_t* pu = edge_u.data();
     const int32_t* pv = edge_v.data();
@@ -600,7 +640,7 @@ py::array_t<uint8_t> min_st_cut_cpp(
     py::array_t<int32_t, py::array::c_style | py::array::forcecast> src_seeds,
     py::array_t<int32_t, py::array::c_style | py::array::forcecast> dst_seeds
 ) {
-    int m = static_cast<int>(edge_u.size());
+    int m = graph::check_edges(n_nodes, edge_u, edge_v, edge_cap);
     const int32_t* pu = edge_u.data();
     const int32_t* pv = edge_v.data();
     const float* pc = edge_cap.data();
@@ -613,19 +653,25 @@ py::array_t<uint8_t> min_st_cut_cpp(
         int u = pu[i], v = pv[i];
         if (u == v) continue;
         int64_t c = std::max<int64_t>(1, static_cast<int64_t>(std::llround(pc[i] * 1000.0)));
-        d.add_edge(u, v, c);
-        d.add_edge(v, u, c);
+        d.add_edge(u, v, c, c);
     }
-    const int32_t* ps = src_seeds.data();
-    for (int i = 0; i < static_cast<int>(src_seeds.size()); ++i) {
-        if (ps[i] >= 0 && ps[i] < n_nodes) d.add_edge(S, ps[i], INF);
-    }
-    const int32_t* pt = dst_seeds.data();
-    for (int i = 0; i < static_cast<int>(dst_seeds.size()); ++i) {
-        if (pt[i] >= 0 && pt[i] < n_nodes) d.add_edge(pt[i], T, INF);
+    if (src_seeds.ndim() != 1 || dst_seeds.ndim() != 1)
+        throw py::value_error("Expected seed vectors");
+    std::vector<int8_t> assigned(n_nodes);
+    for (int side : {1,-1}) {
+        const auto& seeds = side > 0 ? src_seeds : dst_seeds;
+        for (int i = 0; i < seeds.size(); ++i) {
+            int node = seeds.data()[i];
+            if (node < 0 || node >= n_nodes) throw py::value_error("Seed index out of range");
+            if (assigned[node] == -side) throw py::value_error("Source and sink seeds must be disjoint");
+            if (assigned[node]) continue;
+            assigned[node] = side;
+            if (side > 0) d.add_edge(S, node, INF);
+            else d.add_edge(node, T, INF);
+        }
     }
     d.max_flow(S, T);
-    auto side = d.source_side(S);
+    auto side = d.source_side();
     py::array_t<uint8_t> out(n_nodes);
     auto buf = out.mutable_data();
     for (int i = 0; i < n_nodes; ++i) buf[i] = side[i];
@@ -635,6 +681,12 @@ py::array_t<uint8_t> min_st_cut_cpp(
 }  // namespace
 
 PYBIND11_MODULE(hololock_core, m) {
+    bind_crest(m);
+    bind_charts(m);
+    bind_mesh(m);
+    m.def("components", &graph::components);
+    m.def("build_surfel_graph", &graph::build);
+    m.def("decouple_necks", &decouple_necks);
     m.doc() = "HoloLock C++20 core: cycle holonomy locking, Y-junction min-cut, and exact L1 winding solver";
     m.def("holonomy_lock", &holonomy_lock_cpp,
           py::arg("n_nodes"), py::arg("edge_u"), py::arg("edge_v"),

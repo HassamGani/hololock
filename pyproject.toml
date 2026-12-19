@@ -1,23 +1,28 @@
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77", "pybind11>=2.13"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "hololock"
-version = "0.1.0"
+version = "0.3.0"
 description = "Holonomy-locked topological winding and coupled multi-sheet surface tracing for Herculaneum scrolls"
 readme = "README.md"
-license = { file = "LICENSE" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
     "numpy>=2.0",
     "scipy>=1.14",
-    "torch>=2.3",
     "tifffile>=2024.0",
-    "scikit-image>=0.24",
-    "matplotlib>=3.9",
+]
+
+[project.optional-dependencies]
+figures = ["matplotlib>=3.9"]
+test = ["pytest>=8"]
+s3 = ["requests>=2.32", "numcodecs>=0.13"]
+fetch = [
     "pyarrow>=18.0",
-    "fsspec>=2024.0",
+    "fsspec[http]>=2024.0",
     "requests>=2.32",
     "numcodecs>=0.13",
 ]
@@ -25,5 +30,9 @@ dependencies = [
 [project.scripts]
 hololock = "hololock.cli:main"
 
+[tool.setuptools]
+include-package-data = false
+
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["hololock", "eval"]

@@ -9,14 +9,13 @@ the discrete winding 1-form ω(e) ∈ {0, +1, -1}, then:
 3. Contracts clean, curl-free in-sheet surfels into single-sheet super-patches (splitting
    suspect high-Hodge-residual edges and self-overlapping patches before contraction!).
 4. Solves exact global integer windings on the patch graph via C++20 Dinic submodular
-   unit-step min-cut (< 20 ms!) — keeping ONLY edges satisfying w[v] - w[u] == k, which
-   by discrete Poincaré lemma guarantees ZERO holonomy defects on cycles of ANY length!
-5. Runs conservative fiber- and coplanarity-verified same-winding consolidation across cracks.
+   unit-step min-cut. Retaining edges with w[v] - w[u] == k gives zero curl around
+   any cycle by telescoping.
+5. Partitions uncut links into charts subject to layer and normal constraints.
 """
 
 from __future__ import annotations
 
-from collections import defaultdict
 from typing import Any
 
 import numpy as np
@@ -25,6 +24,7 @@ import scipy.sparse.linalg as spla
 from scipy.spatial import cKDTree
 
 from . import hololock_core
+from .seams import _compact, continue_charts, link_strength, precision_partition, stitch_charts
 
 
 def build_surfel_graph(
@@ -40,197 +40,11 @@ def build_surfel_graph(
     fork_cut: bool = True,
 ) -> dict[str, np.ndarray]:
     """Build canonical undirected surfel graph with sheet links (k=0) and normal-ray links (k=+1)."""
-    pos = surfels["pos"]
-    nrm = surfels["normal"]
-    fdir = surfels["fiber_dir"]
-    fcoh = surfels["fiber_coh"]
-    jrisk = surfels["junction_risk"]
-    score = surfels["score"]
-    n = len(pos)
-    if n == 0:
-        ei = np.zeros((0,), np.int32)
-        ef = np.zeros((0,), np.float32)
-        return {"u": ei, "v": ei, "k": ei, "w": ef, "kind": np.zeros((0,), np.uint8)}
-
-    Z, Y, X = prob_vol.shape
-    tree = cKDTree(pos)
-    pairs = tree.query_pairs(r=link_radius, output_type="ndarray")
-
-    edge_map: dict[tuple[int, int], tuple[int, float, int]] = {}  # (u,v) -> (k, w, kind)
-
-    if len(pairs) > 0:
-        u = pairs[:, 0].astype(np.int32)
-        v = pairs[:, 1].astype(np.int32)
-        diff = pos[v] - pos[u]
-        dist = np.linalg.norm(diff, axis=1) + 1e-9
-
-        n_cos = np.sum(nrm[u] * nrm[v], axis=1)
-        n_avg = nrm[u] + nrm[v]
-        n_avg /= np.linalg.norm(n_avg, axis=1, keepdims=True) + 1e-9
-        out_of_plane = np.abs(np.sum(diff * n_avg, axis=1))
-        oop_ratio = out_of_plane / dist
-
-        # Tight tangent-plane gate: prevents in-sheet links from leaping across parallel 7-vx wraps!
-        ok = (n_cos >= 0.85) & (out_of_plane <= 2.15) & (oop_ratio <= 0.27)
-        u, v, dist, n_cos, out_of_plane = u[ok], v[ok], dist[ok], n_cos[ok], out_of_plane[ok]
-
-        if len(u) > 0:
-            # 5-point MINIMUM valley check: even a 1.5-vx dark air gap between touching wraps breaks the link!
-            min_p = np.full(len(u), 1e9, dtype=np.float32)
-            mean_p = np.zeros(len(u), dtype=np.float32)
-            for frac in (0.17, 0.33, 0.50, 0.67, 0.83):
-                q = pos[u] + frac * (pos[v] - pos[u])
-                qx = np.clip(np.rint(q[:, 0]).astype(np.int32), 0, X - 1)
-                qy = np.clip(np.rint(q[:, 1]).astype(np.int32), 0, Y - 1)
-                qz = np.clip(np.rint(q[:, 2]).astype(np.int32), 0, Z - 1)
-                pv_f = prob_vol[qz, qy, qx]
-                min_p = np.minimum(min_p, pv_f)
-                mean_p += pv_f
-            mean_p /= 5.0
-
-            min_end_p = np.minimum(score[u], score[v])
-            bridge_ok = (min_p >= 0.18) & (min_p >= 0.45 * min_end_p) & (mean_p >= 0.25)
-            u, v, dist, n_cos, out_of_plane, mid_p = (
-                u[bridge_ok],
-                v[bridge_ok],
-                dist[bridge_ok],
-                n_cos[bridge_ok],
-                out_of_plane[bridge_ok],
-                mean_p[bridge_ok],
-            )
-
-        if len(u) > 0:
-            if use_fiber_weights:
-                f_dot = np.abs(np.sum(fdir[u] * fdir[v], axis=1))
-                f_conf = np.sqrt(fcoh[u] * fcoh[v])
-                fiber_factor = 0.75 + 0.50 * f_conf * f_dot
-            else:
-                fiber_factor = np.ones(len(u), dtype=np.float32)
-
-            if use_junction_gate:
-                jr = 0.5 * (jrisk[u] + jrisk[v])
-                j_factor = np.exp(-3.0 * jr * jr)
-            else:
-                j_factor = np.ones(len(u), dtype=np.float32)
-
-            n_term = np.clip((n_cos - 0.70) / 0.30, 0.05, 1.0) ** 1.5
-            d_term = np.exp(-0.5 * (out_of_plane / 1.8) ** 2) * np.exp(-0.25 * (dist / (cell_stride * 1.4)) ** 2)
-            p_term = np.clip(mid_p / 0.65, 0.15, 1.2)
-            w_sheet = (n_term * d_term * p_term * fiber_factor * j_factor).astype(np.float32)
-
-            if fork_cut:
-                keep_f = np.ones(len(u), dtype=bool)
-                by_node: list[list[tuple[int, int]]] = [[] for _ in range(n)]
-                for eid in range(len(u)):
-                    by_node[int(u[eid])].append((int(v[eid]), eid))
-                    by_node[int(v[eid])].append((int(u[eid]), eid))
-                for ui in range(n):
-                    nbrs = by_node[ui]
-                    if len(nbrs) < 2:
-                        continue
-                    pu = pos[ui]
-                    nu = nrm[ui]
-                    vecs = np.array([pos[vj] - pu for vj, _ in nbrs], dtype=np.float32)
-                    dn = vecs @ nu
-                    vt = vecs - dn[:, None] * nu[None, :]
-                    vt_len = np.linalg.norm(vt, axis=1) + 1e-6
-                    vt_u = vt / vt_len[:, None]
-                    for i in range(len(nbrs)):
-                        for j in range(i + 1, len(nbrs)):
-                            if float(np.dot(vt_u[i], vt_u[j])) > 0.85 and abs(float(dn[i] - dn[j])) > 2.4:
-                                ei, ej = nbrs[i][1], nbrs[j][1]
-                                if abs(float(dn[i])) > abs(float(dn[j])) + 0.5:
-                                    keep_f[ei] = False
-                                elif abs(float(dn[j])) > abs(float(dn[i])) + 0.5:
-                                    keep_f[ej] = False
-                                else:
-                                    if w_sheet[ei] < w_sheet[ej]:
-                                        keep_f[ei] = False
-                                    else:
-                                        keep_f[ej] = False
-                u, v, w_sheet = u[keep_f], v[keep_f], w_sheet[keep_f]
-
-            for ui, vi, wi in zip(u.tolist(), v.tolist(), w_sheet.tolist()):
-                if wi >= 0.04:
-                    a, b = (ui, vi) if ui < vi else (vi, ui)
-                    edge_map[(a, b)] = (0, float(wi), 0)
-
-    # ---- Outward Normal-Ray Edges (+1 winding to nearest adjacent wrap) ----
-    nbr_lists = tree.query_ball_point(pos, r=ray_max)
-    ray_hits: list[tuple[int, int, float, float]] = []
-    for ui in range(n):
-        cands = nbr_lists[ui]
-        if len(cands) <= 1:
-            continue
-        carr = np.asarray(cands, dtype=np.int32)
-        carr = carr[carr != ui]
-        diff = pos[carr] - pos[ui]
-        dist = np.linalg.norm(diff, axis=1)
-        ok_r = (dist >= ray_min) & (dist <= ray_max)
-        if not ok_r.any():
-            continue
-        carr, diff, dist = carr[ok_r], diff[ok_r], dist[ok_r]
-        proj = diff @ nrm[ui]
-        ok_fwd = proj >= ray_min
-        if not ok_fwd.any():
-            continue
-        carr, diff, dist, proj = carr[ok_fwd], diff[ok_fwd], dist[ok_fwd], proj[ok_fwd]
-        perp = np.sqrt(np.maximum(0.0, dist * dist - proj * proj))
-        n_cos = nrm[carr] @ nrm[ui]
-        ok_c = (perp <= 4.0) & (n_cos >= 0.78)
-        if not ok_c.any():
-            continue
-        carr, proj, perp, n_cos = carr[ok_c], proj[ok_c], perp[ok_c], n_cos[ok_c]
-        best_j = int(np.argmin(proj))
-        vi = int(carr[best_j])
-        rdist = float(proj[best_j])
-        rcos = float(n_cos[best_j])
-        rperp = float(perp[best_j])
-
-        steps = np.linspace(0.25, 0.75, 5, dtype=np.float32)
-        qs = pos[ui][None, :] + steps[:, None] * (pos[vi] - pos[ui])[None, :]
-        qx = np.clip(np.rint(qs[:, 0]).astype(np.int32), 0, X - 1)
-        qy = np.clip(np.rint(qs[:, 1]).astype(np.int32), 0, Y - 1)
-        qz = np.clip(np.rint(qs[:, 2]).astype(np.int32), 0, Z - 1)
-        min_p = float(prob_vol[qz, qy, qx].min())
-        end_p = float(min(score[ui], score[vi]))
-        valley_bonus = np.clip((end_p - min_p) / max(0.15, end_p), 0.0, 1.0)
-        if rdist < 7.0 and valley_bonus < 0.22:
-            continue
-        w_ray = float(
-            0.90
-            * np.clip((rcos - 0.70) / 0.30, 0.1, 1.0)
-            * np.exp(-0.5 * (rperp / 2.4) ** 2)
-            * (0.35 + 0.65 * max(valley_bonus, 0.45 if rdist >= 8.5 else 0.0))
-        )
-        if use_junction_gate:
-            w_ray *= float(np.exp(-1.5 * (0.5 * (jrisk[ui] + jrisk[vi])) ** 2))
-        if w_ray >= 0.08:
-            ray_hits.append((ui, vi, rdist, w_ray))
-
-    for ui, vi, rdist, w_ray in ray_hits:
-        a, b, k = (ui, vi, +1) if ui < vi else (vi, ui, -1)
-        prev = edge_map.get((a, b))
-        if prev is None:
-            edge_map[(a, b)] = (k, w_ray, 1)
-        else:
-            if prev[2] == 0 and rdist >= 6.0 and w_ray > prev[1] * 0.80:
-                edge_map[(a, b)] = (k, w_ray, 1)
-            elif prev[2] == 1 and w_ray > prev[1]:
-                edge_map[(a, b)] = (k, w_ray, 1)
-
-    if not edge_map:
-        ei = np.zeros((0,), np.int32)
-        ef = np.zeros((0,), np.float32)
-        return {"u": ei, "v": ei, "k": ei, "w": ef, "kind": np.zeros((0,), np.uint8)}
-
-    keys = sorted(edge_map.keys())
-    eu = np.array([a for a, _ in keys], dtype=np.int32)
-    ev = np.array([b for _, b in keys], dtype=np.int32)
-    ek = np.array([edge_map[k][0] for k in keys], dtype=np.int32)
-    ew = np.array([edge_map[k][1] for k in keys], dtype=np.float32)
-    ekind = np.array([edge_map[k][2] for k in keys], dtype=np.uint8)
-    return {"u": eu, "v": ev, "k": ek, "w": ew, "kind": ekind}
+    return hololock_core.build_surfel_graph(
+        surfels["pos"], surfels["normal"], surfels["fiber_dir"], surfels["fiber_coh"],
+        surfels["junction_risk"], surfels["score"], prob_vol, cell_stride,
+        link_radius, ray_min, ray_max, use_junction_gate, use_fiber_weights, fork_cut,
+    )
 
 
 def compute_hodge_curl_residual(
@@ -256,7 +70,7 @@ def compute_hodge_curl_residual(
     np.add.at(b, ev, w * k)
     np.add.at(b, eu, -w * k)
 
-    phi, info = spla.cg(L, b, rtol=1e-5, maxiter=400)
+    phi, info = spla.cg(L, b, rtol=1e-5, maxiter=2000)
     if info != 0:
         phi = spla.spsolve(L, b)
     res = (phi[ev] - phi[eu]) - k
@@ -273,29 +87,8 @@ def contract_to_patch_graph(
     edge_merge_mask: np.ndarray,
 ) -> tuple[np.ndarray, int, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Contract nodes linked by `edge_merge_mask` (k==0) into super-patches."""
-    parent = list(range(n_nodes))
-
-    def find(a: int) -> int:
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]
-            a = parent[a]
-        return a
-
-    mm = edge_merge_mask & (ekind == 0)
-    for a, b in zip(eu[mm].tolist(), ev[mm].tolist()):
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[rb] = ra
-
-    roots = {}
-    node_pid = np.empty(n_nodes, dtype=np.int32)
-    nxt = 0
-    for i in range(n_nodes):
-        r = find(i)
-        if r not in roots:
-            roots[r] = nxt
-            nxt += 1
-        node_pid[i] = roots[r]
+    node_pid = hololock_core.components(n_nodes, eu, ev, edge_merge_mask & (ekind == 0))
+    nxt = int(node_pid.max(initial=-1)) + 1
 
     agg: dict[tuple[int, int, int], float] = {}
     agg_kind: dict[tuple[int, int, int], int] = {}
@@ -346,135 +139,10 @@ def _decouple_overlapping_patches_mincut(
     from outer wrap seeds — with edge capacities damped by Hodge curl residual so the cut
     slices precisely through the Y-junction neck!
     """
-    n_nodes = len(pos)
-    cur_merge = merge_mask.copy()
-    sheet_e_idx = np.nonzero(ekind == 0)[0]
-    cuts_total = 0
-
-    for _ in range(max_rounds):
-        # Build connected components of currently merged k==0 edges
-        parent = list(range(n_nodes))
-
-        def find(a: int) -> int:
-            while parent[a] != a:
-                parent[a] = parent[parent[a]]
-                a = parent[a]
-            return a
-
-        active_idx = np.nonzero(cur_merge & (ekind == 0))[0]
-        for ei in active_idx.tolist():
-            ra, rb = find(int(eu[ei])), find(int(ev[ei]))
-            if ra != rb:
-                parent[rb] = ra
-
-        by_p: dict[int, list[int]] = defaultdict(list)
-        for i in range(n_nodes):
-            by_p[find(i)].append(i)
-
-        # Group active edges by component
-        edges_by_p: dict[int, list[int]] = defaultdict(list)
-        for ei in active_idx.tolist():
-            edges_by_p[find(int(eu[ei]))].append(ei)
-
-        new_cuts_round = 0
-        for p, members in by_p.items():
-            if len(members) < min_patch_size:
-                continue
-            idx = np.asarray(members, dtype=np.int32)
-            pp = pos[idx]
-            nn = nrm[idx]
-            t = cKDTree(pp)
-            # Detect colliding inner/outer pairs (a -> b along +n)
-            src_set: set[int] = set()
-            dst_set: set[int] = set()
-            pair_count = 0
-            sub = np.arange(len(idx))[:: max(1, len(idx) // 450)]
-            for si in sub:
-                nbrs = t.query_ball_point(pp[si], r=26.0)
-                if len(nbrs) <= 1:
-                    continue
-                na = np.asarray(nbrs, dtype=np.int32)
-                na = na[na != si]
-                diff = pp[na] - pp[si]
-                d = np.linalg.norm(diff, axis=1)
-                proj = diff @ nn[si]
-                perp = np.sqrt(np.maximum(0.0, d * d - proj * proj))
-                ncos = nn[na] @ nn[si]
-                ok = (proj >= 4.2) & (proj <= 26.0) & (perp <= 3.6) & (ncos >= 0.72)
-                if ok.any():
-                    best = int(na[ok][np.argmin(proj[ok])])
-                    # Avoid putting same node in both sets
-                    if si not in dst_set and best not in src_set:
-                        src_set.add(int(si))
-                        dst_set.add(best)
-                        pair_count += 1
-            if pair_count < 1:
-                continue
-
-            # Keep a spatially coherent cluster around the strongest overlapping pair so
-            # we don't try to cut 4 layers simultaneously in one conflicting binary partition!
-            s_list = sorted(src_set)
-            seed_a = s_list[0]
-            # Cluster seeds within 28 vx in-plane of seed_a (plus their matched outer partners)
-            # Rebuild clean local src/dst seeds from local neighborhood
-            nbrs_loc = t.query_ball_point(pp[seed_a], r=38.0)
-            loc_src, loc_dst = [], []
-            for li in nbrs_loc:
-                if li in src_set and len(loc_src) < 18:
-                    loc_src.append(li)
-                elif li in dst_set and len(loc_dst) < 18:
-                    loc_dst.append(li)
-            # Ensure disjoint & non-empty
-            loc_src = [x for x in loc_src if x not in loc_dst]
-            if not loc_src or not loc_dst:
-                # Fallback: pick one exact colliding pair (si, best)
-                for si in sub:
-                    nbrs = t.query_ball_point(pp[si], r=26.0)
-                    na = np.asarray([k for k in nbrs if k != si], dtype=np.int32)
-                    if len(na) == 0:
-                        continue
-                    diff = pp[na] - pp[si]
-                    proj = diff @ nn[si]
-                    perp = np.sqrt(np.maximum(0.0, np.sum(diff * diff, axis=1) - proj * proj))
-                    ncos = nn[na] @ nn[si]
-                    ok = (proj >= 4.2) & (proj <= 26.0) & (perp <= 3.6) & (ncos >= 0.72)
-                    if ok.any():
-                        loc_src = [int(si)]
-                        loc_dst = [int(na[ok][np.argmin(proj[ok])])]
-                        break
-            if not loc_src or not loc_dst:
-                continue
-
-            pe_idx = edges_by_p.get(p, [])
-            if not pe_idx:
-                continue
-            loc_map = {int(g): li for li, g in enumerate(members)}
-            lu = np.array([loc_map[int(eu[e])] for e in pe_idx], dtype=np.int32)
-            lv = np.array([loc_map[int(ev[e])] for e in pe_idx], dtype=np.int32)
-            pe_arr = np.asarray(pe_idx, dtype=np.int32)
-            # Capacity damped strongly by Hodge curl residual: cut slides straight into the Y-junction neck!
-            cap = (ew[pe_arr] * np.exp(-3.5 * hodge_res[pe_arr])).astype(np.float32)
-
-            side = hololock_core.min_st_cut(
-                len(members),
-                lu,
-                lv,
-                cap,
-                np.asarray(loc_src, dtype=np.int32),
-                np.asarray(loc_dst, dtype=np.int32),
-            )
-            cut_mask = side[lu] != side[lv]
-            if cut_mask.any():
-                cut_e = pe_arr[cut_mask]
-                cur_merge[cut_e] = False
-                n_cut = int(cut_mask.sum())
-                new_cuts_round += n_cut
-                cuts_total += n_cut
-
-        if new_cuts_round == 0:
-            break
-
-    return cur_merge, cuts_total
+    cap = (ew * np.exp(-3.5 * hodge_res)).astype(np.float32)
+    return hololock_core.decouple_necks(
+        pos, nrm, eu, ev, cap, merge_mask & (ekind == 0), max_rounds, min_patch_size
+    )
 
 
 def solve_hololock_stage2(
@@ -482,7 +150,12 @@ def solve_hololock_stage2(
     graph: dict[str, np.ndarray],
     use_hodge_holonomy: bool = True,
     min_sheet_surfels: int = 16,
-    consolidation_merge: bool = True,
+    consolidation_merge: bool = False,
+    use_chart_partition=True,
+    features=None,
+    use_precision_cuts=True,
+    use_stitching=True,
+    min_chart_support=8,
 ) -> dict[str, Any]:
     """Run Stage 2 holonomy-locked winding solve and extract jump-free sheet IDs."""
     n = len(surfels["pos"])
@@ -566,22 +239,7 @@ def solve_hololock_stage2(
     diag["final_edges"] = int(len(c_eu))
     diag["inconsistent_dropped"] = int((~consistent).sum())
 
-    parent = list(range(n))
-
-    def find(a: int) -> int:
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]
-            a = parent[a]
-        return a
-
-    def union(a: int, b: int) -> None:
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[rb] = ra
-
-    sheet_mask = c_ekind == 0
-    for a, b in zip(c_eu[sheet_mask].tolist(), c_ev[sheet_mask].tolist()):
-        union(a, b)
+    labels = hololock_core.components(n, c_eu, c_ev, c_ekind == 0)
 
     # Fiber- & coplanarity-verified same-winding consolidation across small cracks
     if consolidation_merge and n > 0:
@@ -589,19 +247,24 @@ def solve_hololock_stage2(
         nrm = surfels["normal"]
         fdir = surfels["fiber_dir"]
         fcoh = surfels["fiber_coh"]
-        comp_sizes: dict[int, int] = {}
-        for i in range(n):
-            r = find(i)
-            comp_sizes[r] = comp_sizes.get(r, 0) + 1
+        comp_sizes = np.bincount(labels)
+        parent = list(range(len(comp_sizes)))
+
+        def find(a):
+            while parent[a] != a:
+                parent[a] = parent[parent[a]]
+                a = parent[a]
+            return a
+
         tree = cKDTree(pos)
         pairs = tree.query_pairs(r=18.0, output_type="ndarray")
         merged_count = 0
         if len(pairs) > 0:
             for a, b in pairs.tolist():
-                ra, rb = find(a), find(b)
+                ra, rb = find(labels[a]), find(labels[b])
                 if ra == rb or int(winding[a]) != int(winding[b]):
                     continue
-                if comp_sizes.get(ra, 0) < 6 or comp_sizes.get(rb, 0) < 6:
+                if comp_sizes[ra] < 6 or comp_sizes[rb] < 6:
                     continue
                 if float(np.dot(nrm[a], nrm[b])) < 0.90:
                     continue
@@ -611,22 +274,85 @@ def solve_hololock_stage2(
                     continue
                 if float(min(fcoh[a], fcoh[b])) > 0.35 and abs(float(np.dot(fdir[a], fdir[b]))) < 0.65:
                     continue
-                union(ra, rb)
-                nr = find(ra)
-                comp_sizes[nr] = comp_sizes.get(ra, 0) + comp_sizes.get(rb, 0)
+                parent[rb] = ra
+                comp_sizes[ra] += comp_sizes[rb]
                 merged_count += 1
         diag["consolidation_merges"] = merged_count
+        roots = np.array([find(i) for i in range(len(parent))], dtype=np.int32)
+        _, first, inv = np.unique(roots[labels], return_index=True, return_inverse=True)
+        labels = np.argsort(np.argsort(first))[inv]
 
-    groups: dict[int, list[int]] = {}
-    for i in range(n):
-        groups.setdefault(find(i), []).append(i)
-
-    sheet_id = np.full(n, -1, dtype=np.int32)
-    nxt = 0
-    for _, members in sorted(groups.items(), key=lambda kv: -len(kv[1])):
-        if len(members) >= min_sheet_surfels:
-            sheet_id[members] = nxt
-            nxt += 1
+    sizes = np.bincount(labels)
+    order = np.argsort(-sizes, kind="stable")
+    order = order[sizes[order] >= min_sheet_surfels]
+    nxt = len(order)
+    ids = np.full(len(sizes), -1, np.int32)
+    ids[order] = np.arange(nxt)
+    sheet_id = ids[labels]
+    if use_hodge_holonomy and use_chart_partition and not consolidation_merge:
+        # A common winding does not guarantee a single-valued UV projection.
+        # Grow charts on uncut links, limiting normal dispersion to about 20°.
+        keep = merge_mask[consistent]
+        sheet_id = hololock_core.partition_charts(
+            surfels["pos"], surfels["normal"], sheet_id,
+            c_eu[keep], c_ev[keep], c_ew[keep], min_sheet_surfels, 0.94,
+        )
+        diag["before_partition"] = nxt
+        diag["partition_charts"] = int(sheet_id.max(initial=-1)) + 1
+        if features is not None:
+            original = sheet_id
+            u, v = c_eu[keep], c_ev[keep]
+            uncut_u, uncut_v = u, v
+            interior = (original[u] >= 0) & (original[u] == original[v])
+            strength = link_strength(surfels, u, v, c_ew[keep])
+            uncut_strength = strength
+            if use_precision_cuts:
+                strong = interior & (strength >= .15)
+                parts = hololock_core.components(n, u, v, strong)
+                sheet_id = _compact(np.where(sheet_id >= 0, parts, -1), min(6, min_sheet_surfels))
+            diag["before_stitch"] = int(sheet_id.max(initial=-1)) + 1
+            blocked = (ekind == 0) & ~curl_ok
+            cut = (sub_ekind == 0) & ~merge_mask
+            cut_u = np.r_[eu[blocked], sub_eu[cut]]
+            cut_v = np.r_[ev[blocked], sub_ev[cut]]
+            if use_stitching:
+                sheet_id, (a, b) = stitch_charts(
+                    surfels, sheet_id, winding, features["prob"], features["ct_smooth"],
+                    cut_u, cut_v)
+                diag["seam_merges"] = len(a) // 2
+                u, v = np.r_[u, a], np.r_[v, b]
+                strength = np.r_[strength, link_strength(surfels, a, b, .3)]
+                c_eu, c_ev = np.r_[c_eu, a], np.r_[c_ev, b]
+                c_ek = np.r_[c_ek, np.zeros(len(a), c_ek.dtype)]
+                c_ekind = np.r_[c_ekind, np.zeros(len(a), c_ekind.dtype)]
+            sheet_id = _compact(sheet_id, min_sheet_surfels)
+            if use_precision_cuts:
+                sheet_id = precision_partition(surfels, sheet_id, u, v, strength, min_sheet_surfels, 32)
+                before = int((sheet_id >= 0).sum())
+                # Keep connected remnants of the original uncut chart separate from
+                # the precision cores. They need independent support to form a grid.
+                orphan = (sheet_id < 0) & (original >= 0)
+                remnants = interior & orphan[uncut_u] & orphan[uncut_v]
+                labels = hololock_core.components(n, uncut_u, uncut_v, remnants)
+                islands = _compact(np.where(orphan, labels, -1), min_sheet_surfels)
+                sheet_id = np.where(islands >= 0, islands + sheet_id.max() + 1, sheet_id)
+                diag["independent_surfels"] = int((sheet_id >= 0).sum()) - before
+            diag["before_support"] = int(len(np.unique(sheet_id[sheet_id >= 0])))
+            support = min(min_chart_support, n // 256)
+            diag["support_floor"] = support
+            mass = np.bincount(sheet_id + 1, surfels["planarity"])
+            diag["support_excluded"] = int(((sheet_id >= 0) & (mass[sheet_id + 1] < support)).sum())
+            sheet_id = _compact(np.where(mass[sheet_id + 1] >= support, sheet_id, -1), min_sheet_surfels)
+            if use_precision_cuts:
+                before = int((sheet_id >= 0).sum())
+                sheet_id = continue_charts(surfels, sheet_id, winding, uncut_u, uncut_v,
+                                           uncut_strength, cut_u, cut_v)
+                diag["fringe_recovered"] = int((sheet_id >= 0).sum()) - before
+            retained = (c_ekind != 0) | ((sheet_id[c_eu] >= 0) & (sheet_id[c_eu] == sheet_id[c_ev]))
+            retained[:len(keep)] &= keep | (c_ekind[:len(keep)] != 0)
+            c_eu, c_ev, c_ek, c_ekind = (x[retained] for x in (c_eu, c_ev, c_ek, c_ekind))
+            diag["final_edges"] = len(c_eu)
+        nxt = int(sheet_id.max(initial=-1)) + 1
     diag["num_sheets"] = nxt
 
     return {

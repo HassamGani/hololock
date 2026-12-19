@@ -4,11 +4,11 @@ Given solved jump-free surfel sheets `(pos, normal, fiber_dir, sheet_id, winding
 1. Parameterizes each sheet into an isometric regular `(u, v)` quadmesh aligned to
    (scroll axis `z`, unwrapped spiral azimuth `θ`) preserving true 3D arc lengths.
 2. Bridges small cracks/holes cleanly via fiber-aligned interpolation on the `(u, v)` grid.
-3. Jointly optimizes ALL adjacent sheets simultaneously with PyTorch (MPS/CPU) under:
+3. Jointly optimizes ALL adjacent sheets simultaneously with C++20 under:
    - Robust Huber attraction to the Stage-1 recto crest peak along local normal,
-   - Anisotropic fiber-aligned membrane/biharmonic bending smoothness,
+   - Anisotropic fiber-aligned membrane smoothness,
    - Isometric edge-length preservation,
-   - **Hard soft-hinge inter-sheet non-intersection barrier** preventing adjacent wraps
+   - Squared-hinge inter-sheet barrier discouraging adjacent wraps
      from crossing or collapsing closer than `d_min_vx` (~35-38 µm minimum papyrus thickness)!
 4. Exports VC3D-compatible `tifxyz` directories in global scan coordinates (`Z > 0`).
 """
@@ -16,32 +16,17 @@ Given solved jump-free surfel sheets `(pos, normal, fiber_dir, sheet_id, winding
 from __future__ import annotations
 
 import math
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
 import numpy as np
-import torch
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
-from .stage1_crest import query_surfel_frames
+from . import hololock_core
+from .stage1_crest import project_fibers
 from .tifxyz_io import write_tifxyz
-
-torch.set_num_threads(4)
-
-
-def _trilinear_sample(vol: np.ndarray, pts_xyz: np.ndarray) -> np.ndarray:
-    """Fast trilinear interpolation of (Z, Y, X) float32 volume at (N, 3) xyz points."""
-    Z, Y, X = vol.shape
-    coords = np.stack(
-        [
-            np.clip(pts_xyz[:, 2], 0.0, Z - 1.001),
-            np.clip(pts_xyz[:, 1], 0.0, Y - 1.001),
-            np.clip(pts_xyz[:, 0], 0.0, X - 1.001),
-        ],
-        axis=0,
-    )
-    return ndimage.map_coordinates(vol, coords, order=1, mode="nearest").astype(np.float32)
 
 
 def _parameterize_sheet_to_grid(
@@ -51,6 +36,7 @@ def _parameterize_sheet_to_grid(
     lo_xyz: np.ndarray,
     step_vx: float = 4.0,
     bridge_holes: bool = True,
+    support=None,
 ) -> dict[str, Any] | None:
     """Isometrically project a single jump-free sheet onto a regular (u=arc_theta, v=z) tifxyz grid."""
     if len(s_pos) < 16:
@@ -68,70 +54,70 @@ def _parameterize_sheet_to_grid(
     th_u = np.angle(np.exp(1j * (th - th0)))
     r_med = float(np.median(r))
 
-    # True 3D arc-length along θ bins: ds = sqrt((r_mid * dθ)^2 + dr^2)
-    # Handles eccentric spirals, tight inner cores, and high-amplitude S-waves!
-    order = np.argsort(th_u)
-    th_s = th_u[order]
-    r_s = r[order]
-    n_bins = max(10, min(72, int((th_u.max() - th_u.min()) * r_med / (step_vx * 2.0)) + 1))
-    edges = np.linspace(th_u.min() - 1e-6, th_u.max() + 1e-6, n_bins + 1)
-    bin_r = np.full(n_bins, r_med, dtype=np.float64)
-    has_b = np.zeros(n_bins, dtype=bool)
-    for b in range(n_bins):
-        mb = (th_s >= edges[b]) & (th_s < edges[b + 1])
-        if mb.any():
-            bin_r[b] = float(np.median(r_s[mb]))
-            has_b[b] = True
-    if has_b.any() and not has_b.all():
-        bc = 0.5 * (edges[:-1] + edges[1:])
-        bin_r = np.interp(bc, bc[has_b], bin_r[has_b])
-    if n_bins >= 3:
-        bin_r = ndimage.gaussian_filter1d(bin_r, sigma=2.5, mode="nearest")
-    dth = np.diff(edges)
-    # Use radial difference across each bin interval (clamped so residual noise never inflates arc length!)
-    r_nodes = np.interp(edges, 0.5 * (edges[:-1] + edges[1:]), bin_r)
-    r_mid = 0.5 * (r_nodes[:-1] + r_nodes[1:])
-    arc_base = np.maximum(r_mid * dth, 1e-6)
-    dr = np.clip(np.diff(r_nodes), -0.65 * arc_base, 0.65 * arc_base)
-    ds = np.sqrt(arc_base * arc_base + dr * dr)
-    cum_s = np.concatenate([[0.0], np.cumsum(ds)])
-    u_phys = np.interp(th_u, edges, cum_s)
-
-    # Tilt-aware v arc-length along z: ds_v = sqrt(dz^2 + dr_z^2)
-    z_f = s_pos[:, 2].astype(np.float64)
-    z_bins = max(8, min(32, int((z_f.max() - z_f.min()) / (step_vx * 3.0)) + 1))
-    z_edges = np.linspace(z_f.min() - 1e-6, z_f.max() + 1e-6, z_bins + 1)
-    zr_bin = np.full(z_bins, r_med, dtype=np.float64)
-    zhas = np.zeros(z_bins, dtype=bool)
-    for b in range(z_bins):
-        mb = (z_f >= z_edges[b]) & (z_f < z_edges[b + 1])
-        if mb.any():
-            zr_bin[b] = float(np.median(r[mb]))
-            zhas[b] = True
-    if zhas.any() and not zhas.all():
-        zbc = 0.5 * (z_edges[:-1] + z_edges[1:])
-        zr_bin = np.interp(zbc, zbc[zhas], zr_bin[zhas])
-    if z_bins >= 3:
-        zr_bin = ndimage.gaussian_filter1d(zr_bin, sigma=2.5, mode="nearest")
-    dz_e = np.diff(z_edges)
-    zr_nodes = np.interp(z_edges, 0.5 * (z_edges[:-1] + z_edges[1:]), zr_bin)
-    dr_z = np.clip(np.diff(zr_nodes), -0.65 * dz_e, 0.65 * dz_e)
-    ds_v = np.sqrt(dz_e * dz_e + dr_z * dr_z)
-    cum_v = np.concatenate([[0.0], np.cumsum(ds_v)])
-    v_phys = np.interp(z_f, z_edges, cum_v)
-
-    u_min, u_max = float(u_phys.min()), float(u_phys.max())
-    v_min, v_max = float(v_phys.min()), float(v_phys.max())
-    # Guard against curved/tilted sheets whose cylindrical projection over-stretches relative to 3D extent:
-    # if (u,v) spans significantly more than the true 3D principal extents, use isometric PCA tangent plane!
     centered = s_pos - s_pos.mean(axis=0)
     _, _, vt = np.linalg.svd(centered, full_matrices=False)
     pu_pca = centered @ vt[0]
     pv_pca = centered @ vt[1]
-    pca_diag = math.hypot(float(pu_pca.max() - pu_pca.min()), float(pv_pca.max() - pv_pca.min())) + 1e-6
-    cyl_diag = math.hypot(u_max - u_min, v_max - v_min) + 1e-6
-    # Also check variance captured by PCA tangent plane (if sheet is fairly flat/moderate curve, PCA is near-exact isometry!)
-    if cyl_diag > 1.15 * pca_diag or (np.std(centered @ vt[2]) < 14.0):
+    pca = np.std(centered @ vt[2]) < 14.0
+    if not pca:
+        # True 3D arc-length along θ bins: ds = sqrt((r_mid * dθ)^2 + dr^2)
+        # Handles eccentric spirals, tight inner cores, and high-amplitude S-waves!
+        order = np.argsort(th_u)
+        th_s = th_u[order]
+        r_s = r[order]
+        n_bins = max(10, min(72, int((th_u.max() - th_u.min()) * r_med / (step_vx * 2.0)) + 1))
+        edges = np.linspace(th_u.min() - 1e-6, th_u.max() + 1e-6, n_bins + 1)
+        bin_r = np.full(n_bins, r_med, dtype=np.float64)
+        has_b = np.zeros(n_bins, dtype=bool)
+        for b in range(n_bins):
+            mb = (th_s >= edges[b]) & (th_s < edges[b + 1])
+            if mb.any():
+                bin_r[b] = float(np.median(r_s[mb]))
+                has_b[b] = True
+        if has_b.any() and not has_b.all():
+            bc = 0.5 * (edges[:-1] + edges[1:])
+            bin_r = np.interp(bc, bc[has_b], bin_r[has_b])
+        if n_bins >= 3:
+            bin_r = ndimage.gaussian_filter1d(bin_r, sigma=2.5, mode="nearest")
+        dth = np.diff(edges)
+        # Use radial difference across each bin interval (clamped so residual noise never inflates arc length!)
+        r_nodes = np.interp(edges, 0.5 * (edges[:-1] + edges[1:]), bin_r)
+        r_mid = 0.5 * (r_nodes[:-1] + r_nodes[1:])
+        arc_base = np.maximum(r_mid * dth, 1e-6)
+        dr = np.clip(np.diff(r_nodes), -0.65 * arc_base, 0.65 * arc_base)
+        ds = np.sqrt(arc_base * arc_base + dr * dr)
+        cum_s = np.concatenate([[0.0], np.cumsum(ds)])
+        u_phys = np.interp(th_u, edges, cum_s)
+
+        # Tilt-aware v arc-length along z: ds_v = sqrt(dz^2 + dr_z^2)
+        z_f = s_pos[:, 2].astype(np.float64)
+        z_bins = max(8, min(32, int((z_f.max() - z_f.min()) / (step_vx * 3.0)) + 1))
+        z_edges = np.linspace(z_f.min() - 1e-6, z_f.max() + 1e-6, z_bins + 1)
+        zr_bin = np.full(z_bins, r_med, dtype=np.float64)
+        zhas = np.zeros(z_bins, dtype=bool)
+        for b in range(z_bins):
+            mb = (z_f >= z_edges[b]) & (z_f < z_edges[b + 1])
+            if mb.any():
+                zr_bin[b] = float(np.median(r[mb]))
+                zhas[b] = True
+        if zhas.any() and not zhas.all():
+            zbc = 0.5 * (z_edges[:-1] + z_edges[1:])
+            zr_bin = np.interp(zbc, zbc[zhas], zr_bin[zhas])
+        if z_bins >= 3:
+            zr_bin = ndimage.gaussian_filter1d(zr_bin, sigma=2.5, mode="nearest")
+        dz_e = np.diff(z_edges)
+        zr_nodes = np.interp(z_edges, 0.5 * (z_edges[:-1] + z_edges[1:]), zr_bin)
+        dr_z = np.clip(np.diff(zr_nodes), -0.65 * dz_e, 0.65 * dz_e)
+        ds_v = np.sqrt(dz_e * dz_e + dr_z * dr_z)
+        cum_v = np.concatenate([[0.0], np.cumsum(ds_v)])
+        v_phys = np.interp(z_f, z_edges, cum_v)
+
+        u_min, u_max = float(u_phys.min()), float(u_phys.max())
+        v_min, v_max = float(v_phys.min()), float(v_phys.max())
+        pca_diag = math.hypot(float(np.ptp(pu_pca)), float(np.ptp(pv_pca))) + 1e-6
+        cyl_diag = math.hypot(u_max - u_min, v_max - v_min) + 1e-6
+        pca = cyl_diag > 1.15 * pca_diag
+    if pca:
         u_phys = pu_pca.astype(np.float64)
         v_phys = pv_pca.astype(np.float64)
         u_min, u_max = float(u_phys.min()), float(u_phys.max())
@@ -140,12 +126,19 @@ def _parameterize_sheet_to_grid(
     W = int(math.ceil((u_max - u_min) / step_vx)) + 1
     H = int(math.ceil((v_max - v_min) / step_vx)) + 1
     if W < 2 or H < 2 or W > 400 or H > 260:
+        pca = True
         u_phys = pu_pca.astype(np.float64)
         v_phys = pv_pca.astype(np.float64)
         u_min, u_max = float(u_phys.min()), float(u_phys.max())
         v_min, v_max = float(v_phys.min()), float(v_phys.max())
         W = min(256, max(2, int(math.ceil((u_max - u_min) / step_vx)) + 1))
         H = min(256, max(2, int(math.ceil((v_max - v_min) / step_vx)) + 1))
+
+    pad = min(8, int(20 / step_vx)) if support is not None else 0
+    W += 2 * pad
+    H += 2 * pad
+    u_min -= pad * step_vx
+    v_min -= pad * step_vx
 
     # Map every target grid coordinate (r, c) using local Gaussian kernel regression (Shepard) over surfels
     uv_pts = np.stack([u_phys, v_phys], axis=1)
@@ -156,11 +149,10 @@ def _parameterize_sheet_to_grid(
     uu, vv = np.meshgrid(gu, gv)
     q_uv = np.stack([uu.ravel(), vv.ravel()], axis=1)
 
-    # Note: Shepard interpolation over surfels spaced ~6 vx apart onto a finer mesh_step_vx=3.0 grid
-    # gives crisp continuous sheets with minimal quantization error!
-    max_dist_direct = max(step_vx * 2.3, 7.2)
+    max_dist_direct = max(step_vx * 2.3, 12.0 if bridge_holes else 7.2)
+    search = max(max_dist_direct, 20.) if support is not None else max_dist_direct
     k_nn = min(6, len(s_pos))
-    dists, idxs = uv_tree.query(q_uv, k=k_nn, distance_upper_bound=max_dist_direct)
+    dists, idxs = uv_tree.query(q_uv, k=k_nn, distance_upper_bound=search)
     if k_nn == 1:
         dists = dists[:, None]
         idxs = idxs[:, None]
@@ -176,18 +168,52 @@ def _parameterize_sheet_to_grid(
         fin = np.isfinite(dv)
         sig = max(step_vx * 1.1, 3.0)
         wt = np.where(fin, np.exp(-0.5 * (np.where(fin, dv, 0.0) / sig) ** 2), 0.0)
-        wsum = wt.sum(axis=1, keepdims=True) + 1e-9
+        wsum = wt.sum(axis=1, keepdims=True)
+        wsum = wsum.clip(min=1e-20) if bridge_holes else wsum + 1e-9
         jv_safe = np.where(fin, jv, 0)
         xyz_flat[iv] = np.sum(wt[..., None] * s_pos[jv_safe], axis=1) / wsum
         navg = np.sum(wt[..., None] * s_nrm[jv_safe], axis=1) / wsum
         navg /= np.linalg.norm(navg, axis=1, keepdims=True) + 1e-9
         nrm_flat[iv] = navg
+        if bridge_holes:
+            # Correct the Shepard centroid bias in the tangent plane. Near a
+            # dropout the surviving samples can all lie on one side of the query.
+            shift = q_uv[iv] - np.sum(wt[..., None] * uv_pts[jv_safe], axis=1) / wsum
+            if pca:
+                delta = shift @ vt[:2]
+                delta -= np.sum(delta * navg, axis=1, keepdims=True) * navg
+            else:
+                tu = np.column_stack((-navg[:, 1], navg[:, 0], np.zeros(len(navg))))
+                tu /= np.linalg.norm(tu, axis=1, keepdims=True) + 1e-9
+                delta = shift[:, :1] * tu + shift[:, 1:] * np.cross(navg, tu)
+            xyz_flat[iv] += delta
 
     xyz = xyz_flat.reshape(H, W, 3)
     nrm = nrm_flat.reshape(H, W, 3)
     valid = valid_flat.reshape(H, W)
 
-    # Smooth hole bridging: ONLY fill small interior holes (<= 16 px = tiny cracks/dropouts)
+    if support is not None:
+        interior = np.ones_like(valid)
+        if pad:
+            interior[:] = False
+            interior[pad:-pad, pad:-pad] = True
+        extra = valid & (~interior | (dists[:, 0].reshape(H, W) > max_dist_direct))
+        if extra.any():
+            q, nv = xyz[extra], nrm[extra]
+            ridge = hololock_core.sample_rays(support["ct_smooth"], q, nv, [[-3, -1, 0, 1, 3]])
+            mask = hololock_core.sample_rays(support["prob"], q, nv, [[-1, 0, 1]])
+            good = (mask.max(1) > .18) & (ridge[:, 1:4].max(1) > .5 * (ridge[:, 0] + ridge[:, 4]))
+            valid[extra] = good
+            valid = ndimage.binary_propagation(valid & ~extra, mask=valid)
+        bounds = np.array(support["prob"].shape[::-1]) - 1
+        valid &= ((xyz >= -step_vx / 2) & (xyz <= bounds + step_vx / 2)).all(axis=2)
+        labels, pieces = ndimage.label(valid)
+        if pieces > 1:
+            valid = labels == (np.bincount(labels.ravel())[1:].argmax() + 1)
+        xyz[~valid] = -1
+        nrm[~valid] = 0
+
+    # Smooth hole bridging: ONLY fill small interior holes (<= 36 px = tiny cracks/dropouts)
     # via harmonic diffusion from valid boundary neighbors, keeping exterior silhouette exact!
     if bridge_holes and valid.sum() >= 12:
         filled = ndimage.binary_fill_holes(valid)
@@ -228,7 +254,7 @@ def _parameterize_sheet_to_grid(
                 valid = cur_m
 
     # Keep track of originally observed vs bridged nodes
-    orig_valid = valid_flat.reshape(H, W)
+    orig_valid = valid_flat.reshape(H, W) & valid
     return {
         "xyz": xyz,
         "nrm": nrm,
@@ -240,70 +266,48 @@ def _parameterize_sheet_to_grid(
     }
 
 
-def _build_inter_sheet_barrier_pairs(
-    grids: list[dict[str, Any]],
-    max_search_vx: float = 28.0,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    """Identify adjacent-sheet vertex pairs `(sheet_a, idx_a, sheet_b, idx_b, normal_a)` for non-crossing."""
-    pair_sa, pair_ia, pair_sb, pair_ib, pair_n = [], [], [], [], []
-    # Precompute KDTree & global node offsets per sheet
-    trees = []
-    flat_pts = []
-    for g in grids:
-        vm = g["valid"]
-        pts = g["xyz"][vm]
-        flat_pts.append(pts)
-        trees.append(cKDTree(pts) if len(pts) > 0 else None)
+def _build_inter_sheet_barrier_pairs(grids, points, normals, offsets, max_search_vx=28.0):
+    groups = {}
+    for i, grid in enumerate(grids):
+        groups.setdefault(grid["winding"], []).append(i)
+    trees = [cKDTree(pts) for pts in points]
 
-    for a in range(len(grids)):
-        ga = grids[a]
-        pa = flat_pts[a]
-        na = ga["nrm"][ga["valid"]]
-        wa = int(ga["winding"])
-        if len(pa) == 0:
-            continue
-        for b in range(len(grids)):
-            if a == b:
+    def contacts(a):
+        g = grids[a]
+        left, right = [], []
+        for b in groups.get(g["winding"] + 1, []):
+            if (np.any(trees[a].mins - trees[b].maxes > max_search_vx)
+                    or np.any(trees[b].mins - trees[a].maxes > max_search_vx)):
                 continue
-            wb = int(grids[b]["winding"])
-            # Only enforce oriented barrier between adjacent outward winding sheets (wb == wa + 1)
-            # OR close non-same sheets whose normals agree and sit slightly outward
-            if wb != wa + 1:
+            lower = trees[b].mins - max_search_vx
+            upper = trees[b].maxes + max_search_vx
+            candidates = np.flatnonzero(((points[a] >= lower) & (points[a] <= upper)).all(axis=1))
+            if not len(candidates):
                 continue
-            pb = flat_pts[b]
-            nb = grids[b]["nrm"][grids[b]["valid"]]
-            if trees[b] is None:
+            d, nn = trees[b].query(points[a][candidates], k=1, distance_upper_bound=max_search_vx)
+            hit = np.isfinite(d)
+            ia = candidates[hit]
+            if not len(ia):
                 continue
-            d, nn = trees[b].query(pa, k=1, distance_upper_bound=max_search_vx)
-            fin = np.isfinite(d)
-            if not fin.any():
-                continue
-            ia = np.nonzero(fin)[0]
-            ib = nn[ia]
-            diff = pb[ib] - pa[ia]
-            proj = np.sum(diff * na[ia], axis=1)
-            perp = np.sqrt(np.maximum(0.0, d[ia] ** 2 - proj**2))
-            ncos = np.sum(na[ia] * nb[ib], axis=1)
-            ok = (proj > -2.0) & (proj < max_search_vx) & (perp <= ga["step_vx"] * 1.6) & (ncos >= 0.72)
+            ib = nn[hit]
+            diff = points[b][ib] - points[a][ia]
+            proj = np.sum(diff * normals[a][ia], axis=1)
+            perp = np.sqrt(np.maximum(0.0, d[hit] ** 2 - proj**2))
+            ncos = np.sum(normals[a][ia] * normals[b][ib], axis=1)
+            ok = (proj > -2.0) & (proj < max_search_vx) & (perp <= g["step_vx"] * 1.6) & (ncos >= 0.72)
             if ok.any():
-                ia_ok = ia[ok]
-                ib_ok = ib[ok]
-                pair_sa.append(np.full(len(ia_ok), a, dtype=np.int32))
-                pair_ia.append(ia_ok.astype(np.int32))
-                pair_sb.append(np.full(len(ia_ok), b, dtype=np.int32))
-                pair_ib.append(ib_ok.astype(np.int32))
-                pair_n.append(na[ia_ok].astype(np.float32))
+                left.append((ia[ok] + offsets[a]).astype(np.int32))
+                right.append((ib[ok] + offsets[b]).astype(np.int32))
+        return left, right
 
-    if not pair_sa:
-        zi = np.zeros((0,), np.int32)
-        return zi, zi, zi, zi, np.zeros((0, 3), np.float32)
-    return (
-        np.concatenate(pair_sa),
-        np.concatenate(pair_ia),
-        np.concatenate(pair_sb),
-        np.concatenate(pair_ib),
-        np.concatenate(pair_n),
-    )
+    left, right = [], []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for first, second in pool.map(contacts, range(len(grids))):
+            left.extend(first)
+            right.extend(second)
+    if not left:
+        return np.empty(0, np.int32), np.empty(0, np.int32)
+    return np.concatenate(left), np.concatenate(right)
 
 
 def optimize_coupled_sheets(
@@ -316,6 +320,7 @@ def optimize_coupled_sheets(
     d_min_vx: float = 4.5,
     opt_iters: int = 55,
     use_mps: bool = True,
+    use_ct_refine=True,
 ) -> list[dict[str, Any]]:
     """Build and jointly optimize coupled multi-sheet tifxyz quadmeshes."""
     pos = surfels["pos"]
@@ -323,14 +328,14 @@ def optimize_coupled_sheets(
     prob = features["prob"]
     umb = features["umb_xy_at_z"]
     lo = features["lo_xyz"]
-    Z, Y, X = prob.shape
 
     unique_sids = sorted(int(s) for s in np.unique(sheet_id) if s >= 0)
     grids: list[dict[str, Any]] = []
     for sid in unique_sids:
         ms = sheet_id == sid
         g = _parameterize_sheet_to_grid(
-            pos[ms], nrm[ms], umb, lo, step_vx=step_vx, bridge_holes=use_coupled_opt
+            pos[ms], nrm[ms], umb, lo, step_vx=step_vx, bridge_holes=use_coupled_opt,
+            support=features if use_coupled_opt and use_ct_refine else None,
         )
         if g is None or int(g["valid"].sum()) < 16:
             continue
@@ -345,17 +350,13 @@ def optimize_coupled_sheets(
     if not use_coupled_opt:
         return grids
 
-    # ---- Precompute per-node normal-ray peak target offsets (Stage-1 crest snap) ----
-    # Keep normal offsets bounded ([-2.5, +2.5] vx) so nodes snap accurately to true recto crest
-    # without jumping to neighboring wraps!
-    ts = np.linspace(-2.5, 2.5, 11, dtype=np.float32)
+    ts = np.linspace(-3.0, 3.0, 13, dtype=np.float32)
     node_offsets = [0]
     init_xyz_list = []
     init_nrm_list = []
-    target_d_list = []
-    conf_list = []
-    row_edges_a, row_edges_b = [], []
-    col_edges_a, col_edges_b = [], []
+    observed = []
+    edges_a, edges_b = [], []
+    edge_offsets = [0]
 
     for g in grids:
         vm = g["valid"]
@@ -369,183 +370,66 @@ def optimize_coupled_sheets(
         idx_map[vm] = np.arange(base, base + len(pts), dtype=np.int32)
         node_offsets.append(base + len(pts))
 
-        # Sample Stage-1 prob along normal [-2.5..+2.5]
-        prof = np.empty((len(pts), len(ts)), dtype=np.float32)
-        for ti, t in enumerate(ts):
-            prof[:, ti] = _trilinear_sample(prob, pts + t * nv)
-        best_i = np.argmax(prof, axis=1)
-        t_peak = ts[best_i].copy()
-        # Sub-voxel parabolic refinement
-        mid = (best_i > 0) & (best_i < len(ts) - 1)
-        if mid.any():
-            im = np.nonzero(mid)[0]
-            ym = prof[im, best_i[im] - 1]
-            y0 = prof[im, best_i[im]]
-            yp = prof[im, best_i[im] + 1]
-            denom = ym - 2.0 * y0 + yp
-            sh = np.where(np.abs(denom) > 1e-4, 0.5 * (ym - yp) / denom, 0.0)
-            t_peak[im] += np.clip(sh, -0.5, 0.5) * (ts[1] - ts[0])
-        peak_val = prof.max(axis=1)
-        # Bridged hole nodes have low data weight so smoothness dominates!
-        conf = np.where(obs, np.clip(peak_val, 0.05, 1.0), 0.05).astype(np.float32)
-
-        init_xyz_list.append(pts.astype(np.float32))
-        init_nrm_list.append(nv.astype(np.float32))
-        target_d_list.append(t_peak.astype(np.float32))
-        conf_list.append(conf)
+        init_xyz_list.append(pts)
+        init_nrm_list.append(nv)
+        observed.append(obs)
 
         # Grid neighbor pairs for smoothness & isometric edge energy
         hu = vm[:, :-1] & vm[:, 1:]
-        if hu.any():
-            row_edges_a.append(idx_map[:, :-1][hu])
-            row_edges_b.append(idx_map[:, 1:][hu])
         vv = vm[:-1, :] & vm[1:, :]
-        if vv.any():
-            col_edges_a.append(idx_map[:-1, :][vv])
-            col_edges_b.append(idx_map[1:, :][vv])
+        edges_a.extend((idx_map[:, :-1][hu], idx_map[:-1, :][vv]))
+        edges_b.extend((idx_map[:, 1:][hu], idx_map[1:, :][vv]))
+        edge_offsets.append(edge_offsets[-1] + len(edges_a[-2]) + len(edges_a[-1]))
 
-    total_nodes = node_offsets[-1]
-    if total_nodes == 0:
-        return grids
-
-    # Build inter-sheet non-intersection barrier pairs across adjacent windings
-    p_sa, p_ia, p_sb, p_ib, p_na = _build_inter_sheet_barrier_pairs(grids, max_search_vx=28.0)
-    bar_a = np.array([node_offsets[sa] + ia for sa, ia in zip(p_sa, p_ia)], dtype=np.int64) if len(p_sa) else np.zeros((0,), np.int64)
-    bar_b = np.array([node_offsets[sb] + ib for sb, ib in zip(p_sb, p_ib)], dtype=np.int64) if len(p_sb) else np.zeros((0,), np.int64)
-
-    # Optimize normal displacements δ ∈ [-3.0, +3.0] jointly for ALL sheets on PyTorch-MPS!
-    # Optimizing scalar normal offsets δ preserves tangent-plane parameterization quality & guarantees
-    # zero tangential drift/folding while snapping to true recto crests and enforcing non-crossing barriers!
-    dev = torch.device("mps") if (use_mps and torch.backends.mps.is_available()) else torch.device("cpu")
-    p0 = torch.from_numpy(np.concatenate(init_xyz_list, axis=0)).to(dev)
-    nv_t = torch.from_numpy(np.concatenate(init_nrm_list, axis=0)).to(dev)
-    t_d = torch.from_numpy(np.concatenate(target_d_list, axis=0)).to(dev)
-    w_d = torch.from_numpy(np.concatenate(conf_list, axis=0)).to(dev)
-
-    ea_list = row_edges_a + col_edges_a
-    eb_list = row_edges_b + col_edges_b
-    has_edges = len(ea_list) > 0
-    if has_edges:
-        ea = torch.from_numpy(np.concatenate(ea_list).astype(np.int64)).to(dev)
-        eb = torch.from_numpy(np.concatenate(eb_list).astype(np.int64)).to(dev)
-        # Anisotropic fiber-aligned smoothness weight: higher along fiber direction!
-        all_pts_np = np.concatenate(init_xyz_list, axis=0)
-        _, fdir_np, fcoh_np, _, _ = query_surfel_frames(all_pts_np, features)
-        ea_np = np.concatenate(ea_list)
-        eb_np = np.concatenate(eb_list)
-        ed = all_pts_np[eb_np] - all_pts_np[ea_np]
-        ed_u = ed / (np.linalg.norm(ed, axis=1, keepdims=True) + 1e-6)
-        favg = 0.5 * (fdir_np[ea_np] + fdir_np[eb_np])
+    bar_a, bar_b = _build_inter_sheet_barrier_pairs(grids, init_xyz_list, init_nrm_list, node_offsets)
+    pts = np.concatenate(init_xyz_list)
+    nv = np.concatenate(init_nrm_list)
+    obs = np.concatenate(observed)
+    prof = hololock_core.sample_rays(prob, pts, nv, ts[None, :])
+    peak_val = prof.max(axis=1)
+    if use_ct_refine:
+        # CT carries the local ridge even where the binary mask is flat.
+        ct_profile = hololock_core.sample_rays(features["ct_smooth"], pts, nv, ts[None, :])
+        prof += 8.0 * ct_profile
+    best_i = np.argmax(prof, axis=1)
+    t_peak = ts[best_i].copy()
+    # Sub-voxel parabolic refinement
+    mid = (best_i > 0) & (best_i < len(ts) - 1)
+    if mid.any():
+        im = np.nonzero(mid)[0]
+        ym = prof[im, best_i[im] - 1]
+        y0 = prof[im, best_i[im]]
+        yp = prof[im, best_i[im] + 1]
+        denom = ym - 2.0 * y0 + yp
+        sh = np.divide(0.5 * (ym - yp), denom, out=np.zeros_like(denom), where=np.abs(denom) > 1e-4)
+        t_peak[im] += np.clip(sh, -0.5, 0.5) * (ts[1] - ts[0])
+    t_peak[np.ptp(prof, axis=1) < 1e-6] = 0.0
+    if use_ct_refine:
+        contrast = np.ptp(ct_profile, axis=1)
+        t_peak -= np.clip(2.0 * (contrast - .12), 0, .5)
+    # Bridged hole nodes have low data weight so smoothness dominates!
+    conf = np.where(obs, np.clip(peak_val, 0.05, 1.0), 0.05).astype(np.float32)
+    ea = np.concatenate(edges_a)
+    eb = np.concatenate(edges_b)
+    if "wsm" in features:
+        w_sm = np.full(len(ea), .65, np.float32)
+    else:
+        # Use the interpolated mesh tangent plane for the dense fiber projection.
+        ix, iy, iz = np.clip(np.rint(pts).astype(np.int32), 0, np.array(prob.shape[::-1]) - 1).T
+        fdir, fcoh = project_fibers(features, nv, iz, iy, ix)
+        ed = pts[eb] - pts[ea]
+        ed /= np.linalg.norm(ed, axis=1, keepdims=True) + 1e-6
+        favg = 0.5 * (fdir[ea] + fdir[eb])
         favg /= np.linalg.norm(favg, axis=1, keepdims=True) + 1e-6
-        align = np.abs(np.sum(ed_u * favg, axis=1))
-        fconf = np.sqrt(fcoh_np[ea_np] * fcoh_np[eb_np])
-        w_sm = torch.from_numpy((0.65 + 1.15 * fconf * align).astype(np.float32)).to(dev)
-        # Baseline edge length for isometric penalty
-        l0 = torch.norm(p0[eb] - p0[ea], dim=1)
-
-    has_bar = len(bar_a) > 0
-    if has_bar:
-        ba = torch.from_numpy(bar_a).to(dev)
-        bb = torch.from_numpy(bar_b).to(dev)
-        bn = torch.from_numpy(p_na).to(dev)
-
-    delta = torch.zeros(total_nodes, dtype=torch.float32, device=dev, requires_grad=True)
-    opt = torch.optim.Adam([delta], lr=0.18)
-
-    for _ in range(opt_iters):
-        opt.zero_grad()
-        # Huber-like robust data term attracting δ -> t_peak (snaps cleanly to recto crest)
-        diff_d = delta - t_d
-        e_data = torch.mean(w_d * (torch.sqrt(diff_d * diff_d + 0.25) - 0.5))
-
-        e_smooth = torch.tensor(0.0, device=dev)
-        e_iso = torch.tensor(0.0, device=dev)
-        if has_edges:
-            dd = delta[eb] - delta[ea]
-            e_smooth = torch.mean(w_sm * dd * dd)
-            p_cur = p0 + delta[:, None] * nv_t
-            l_cur = torch.norm(p_cur[eb] - p_cur[ea], dim=1)
-            e_iso = torch.mean((l_cur - l0) ** 2)
-
-        e_bar = torch.tensor(0.0, device=dev)
-        if has_bar:
-            p_cur = p0 + delta[:, None] * nv_t
-            sep = torch.sum((p_cur[bb] - p_cur[ba]) * bn, dim=1)
-            viol = torch.relu(d_min_vx - sep)
-            e_bar = torch.mean(viol * viol)
-
-        loss = 2.0 * e_data + 1.2 * e_smooth + 0.25 * e_iso + 18.0 * e_bar
-        loss.backward()
-        opt.step()
-        with torch.no_grad():
-            delta.clamp_(-3.0, 3.0)
-
-    d_np = delta.detach().to("cpu").numpy()
-    # Check remaining barrier violations before & after!
-    bar_viol_after = 0
-    if has_bar:
-        p_after = np.concatenate(init_xyz_list, axis=0) + d_np[:, None] * np.concatenate(init_nrm_list, axis=0)
-        sep_after = np.sum((p_after[bar_b] - p_after[bar_a]) * p_na, axis=1)
-        bar_viol_after = int((sep_after < d_min_vx - 0.2).sum())
-
-    # Write optimized coordinates back into grids & run fast tangential isometric relaxation
-    # (keeps vertices anchored tightly on the optimized sheet while making quad edge lengths ~ step_vx!)
-    for gi, g in enumerate(grids):
-        vm = g["valid"]
-        s0, s1 = node_offsets[gi], node_offsets[gi + 1]
-        p_opt = init_xyz_list[gi] + d_np[s0:s1, None] * init_nrm_list[gi]
-        p_opt = np.clip(p_opt, [1.0, 1.0, 1.0], [X - 2.0, Y - 2.0, Z - 2.0]).astype(np.float32)
-        g["xyz"][vm] = p_opt
-        g["opt_bar_viol"] = bar_viol_after
-
-    # Fast PyTorch-MPS tangential isometric relaxation per grid (preserves normal position & barrier!)
-    for g in grids:
-        vm = g["valid"]
-        if int(vm.sum()) < 24:
-            continue
-        H, W = vm.shape
-        step_target = float(g["step_vx"])
-        p_grid = g["xyz"].copy()
-        n_grid = g["nrm"]
-        # Build flat index for valid nodes
-        imap = np.full((H, W), -1, dtype=np.int32)
-        pts_v = p_grid[vm]
-        nrm_v = n_grid[vm]
-        imap[vm] = np.arange(len(pts_v), dtype=np.int32)
-        eu_l, ev_l = [], []
-        hu = vm[:, :-1] & vm[:, 1:]
-        if hu.any():
-            eu_l.append(imap[:, :-1][hu])
-            ev_l.append(imap[:, 1:][hu])
-        vv = vm[:-1, :] & vm[1:, :]
-        if vv.any():
-            eu_l.append(imap[:-1, :][vv])
-            ev_l.append(imap[1:, :][vv])
-        if not eu_l:
-            continue
-        ea_g = torch.from_numpy(np.concatenate(eu_l).astype(np.int64)).to(dev)
-        eb_g = torch.from_numpy(np.concatenate(ev_l).astype(np.int64)).to(dev)
-        p0_g = torch.from_numpy(pts_v).to(dev)
-        n_g = torch.from_numpy(nrm_v).to(dev)
-        # Optimize 3D positions constrained gently onto local tangent plane via strong normal anchor
-        p_var = p0_g.clone().detach().requires_grad_(True)
-        opt_g = torch.optim.Adam([p_var], lr=0.16)
-        for _ in range(48):
-            opt_g.zero_grad()
-            el = torch.norm(p_var[eb_g] - p_var[ea_g], dim=1)
-            e_len = torch.mean((el - step_target) ** 2)
-            disp = p_var - p0_g
-            dn = torch.sum(disp * n_g, dim=1)
-            # Keep vertices STRICTLY on the optimized recto surface (tiny normal drift) + soft anchor
-            e_nrm = torch.mean(dn * dn)
-            e_anc = torch.mean(torch.sum(disp * disp, dim=1))
-            loss_g = 3.5 * e_len + 12.0 * e_nrm + 0.18 * e_anc
-            loss_g.backward()
-            opt_g.step()
-        p_rel = p_var.detach().to("cpu").numpy()
-        p_rel = np.clip(p_rel, [1.0, 1.0, 1.0], [X - 2.0, Y - 2.0, Z - 2.0]).astype(np.float32)
-        g["xyz"][vm] = p_rel
-
+        align = np.abs(np.sum(ed * favg, axis=1))
+        w_sm = 0.65 + 1.15 * np.sqrt(fcoh[ea] * fcoh[eb]) * align
+    relaxed, violations = hololock_core.optimize_mesh(
+        pts, nv, t_peak, conf,
+        ea, eb, w_sm, bar_a, bar_b, node_offsets, edge_offsets, prob.shape, step_vx, d_min_vx, opt_iters,
+    )
+    for i, g in enumerate(grids):
+        g["xyz"][g["valid"]] = relaxed[node_offsets[i]:node_offsets[i+1]]
+        g["opt_bar_viol"] = violations
     return grids
 
 
