@@ -49,6 +49,8 @@ def run_hololock(
     fork_cut=False,
     min_chart_support=8,
     wsm=None,
+    use_intrinsic_flatten: bool = True,
+    slim_iters: int = 8,
 ) -> SheetResult:
     t0 = time.perf_counter()
 
@@ -133,6 +135,8 @@ def run_hololock(
         d_min_vx=d_min_vx,
         use_ct_refine=use_ct_refine and use_ct_enhance,
         use_mps=use_mps,
+        use_intrinsic_flatten=use_intrinsic_flatten,
+        slim_iters=slim_iters,
     )
     s3_time = time.perf_counter() - t3
 

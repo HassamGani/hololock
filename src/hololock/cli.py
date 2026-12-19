@@ -37,7 +37,22 @@ def main() -> None:
                        help="Minimum summed planarity per chart, capped at N/256 (0 disables)")
     p_run.add_argument("--d-min", type=float, default=4.5, help="Minimum inter-sheet barrier distance in voxels")
     p_run.add_argument("--half-slab", type=float, default=5.0, help="Max slab half-width in voxels before Voronoi clamp")
+    p_run.add_argument("--flatten", action=argparse.BooleanOptionalAction, default=True,
+                       help="Run intrinsic Conformal (LSCM) + Symmetric Dirichlet (SLIM) UV flattening")
+    p_run.add_argument("--slim-iters", type=int, default=8, help="SLIM polish iterations after LSCM+ARAP")
     p_run.add_argument("--no-mps", action="store_true", help=argparse.SUPPRESS)
+
+    p_flat = sub.add_parser(
+        "flatten",
+        help="Run intrinsic Conformal (LSCM) + Symmetric Dirichlet (SLIM) UV flattening on existing VC3D tifxyz meshes",
+    )
+    p_flat.add_argument("--tifxyz-dir", type=str, required=True, help="Input VC3D tifxyz directory or parent folder")
+    p_flat.add_argument("--out-dir", type=str, required=True, help="Output directory for flattened tifxyz/ and flatten_report.json")
+    p_flat.add_argument("--slim-iters", type=int, default=8, help="SLIM polish iterations after LSCM+ARAP")
+    p_flat.add_argument("--max-solve-verts", type=int, default=16000, help="Coarse-to-fine solve threshold")
+    p_flat.add_argument("--ct-npz", type=str, help="Optional local .npz with 'ct' for flattened fiber previews")
+    p_flat.add_argument("--meta-json", type=str, help="Optional metadata JSON providing lo_xyz for --ct-npz")
+    p_flat.add_argument("--render-fibers", action="store_true", help="Save flattened CT preview TIFFs under --out-dir/fibers")
 
     p_val = sub.add_parser("validate-tifxyz", help="Audit VC3D-format tifxyz directory integrity")
     p_val.add_argument("path", type=str, help="Path to a tifxyz directory or parent folder")
@@ -62,6 +77,8 @@ def main() -> None:
         "unwrap",
         help="Multi-slab and optional XY-tiled zero-holonomy unwrap with VC3D tifxyz, spiral-fitting, and fiber export",
     )
+    p_unw.add_argument("--mode", choices=("m7", "wsm"), default="m7", help="Source of surface evidence")
+    p_unw.add_argument("--wsm-npz", type=str, help="Dense WSM v3 band, normal, phase, and optional embedding/ct tensors")
     p_unw.add_argument("--input-npz", type=str, help="Local .npz containing 'ct' and 'm7' uint8 [Z,Y,X] arrays")
     p_unw.add_argument("--meta-json", type=str, help="Metadata JSON with umbilicus_data, lo_xyz, voxel_um")
     p_unw.add_argument("--ct-zarr", type=str, help="S3 relative path to CT Zarr array level")
@@ -86,6 +103,9 @@ def main() -> None:
                        help="Write villa spiral-fitting winding_inference crossings under --out-dir")
     p_unw.add_argument("--render-fibers", action="store_true",
                        help="Save flattened papyrus-fiber preview PNGs of the largest stitched sheets")
+    p_unw.add_argument("--flatten", choices=("lscm_slim", "none"), default="lscm_slim",
+                       help="UV flattening method for stitched sheets")
+    p_unw.add_argument("--slim-iters", type=int, default=8, help="SLIM polish iterations after LSCM+ARAP")
     p_unw.add_argument("--out-dir", type=str, required=True, help="Output directory for tifxyz/, winding_inference/, fibers/, and unwrap_report.json")
     p_unw.add_argument("--no-mps", action="store_true", help=argparse.SUPPRESS)
 
@@ -156,14 +176,46 @@ def main() -> None:
         print(json.dumps(report, indent=2))
         return
 
+    if args.cmd == "flatten":
+        from .flatten import flatten_tifxyz_directory
+
+        ct_f = None
+        lo_f = None
+        if args.ct_npz:
+            with np.load(args.ct_npz) as data:
+                ct_f = data["ct"]
+            if args.meta_json:
+                lo_f = np.array(json.loads(Path(args.meta_json).read_text())["lo_xyz"], dtype=np.float32)
+            else:
+                sib = Path(args.ct_npz).with_name(f"{Path(args.ct_npz).stem}_meta.json")
+                if sib.exists():
+                    lo_f = np.array(json.loads(sib.read_text())["lo_xyz"], dtype=np.float32)
+        report = flatten_tifxyz_directory(
+            tifxyz_dir=args.tifxyz_dir,
+            out_dir=args.out_dir,
+            slim_iters=int(args.slim_iters),
+            max_solve_verts=int(args.max_solve_verts),
+            ct=ct_f,
+            lo_xyz=lo_f,
+            render_fibers=bool(args.render_fibers),
+        )
+        print(json.dumps(report, indent=2))
+        return
+
     if args.cmd == "unwrap":
         from .unwrap import unwrap_volume
 
         out = Path(args.out_dir)
         if args.export_spiral and (out / "winding_inference").exists():
             parser.error("Winding export already exists. Choose a fresh --out-dir")
-        if bool(args.input_npz) == bool(args.ct_zarr):
-            parser.error("Provide either --input-npz OR --ct-zarr + --m7-zarr + --umbilicus + --lo-xyz + --size-xyz")
+        if args.mode == "wsm":
+            if not args.wsm_npz or args.input_npz or args.ct_zarr or args.m7_zarr or args.umbilicus or args.lo_xyz or args.size_xyz:
+                parser.error("--mode wsm requires --wsm-npz and excludes m7 and S3 inputs")
+        else:
+            if args.wsm_npz:
+                parser.error("--wsm-npz requires --mode wsm")
+            if bool(args.input_npz) == bool(args.ct_zarr):
+                parser.error("Provide either --input-npz OR --ct-zarr + --m7-zarr + --umbilicus + --lo-xyz + --size-xyz")
         if args.slab_z <= 0 or args.overlap_z < 0 or args.overlap_z >= args.slab_z:
             parser.error("Expected 0 <= --overlap-z < --slab-z")
         if args.tile_xy is not None and (args.tile_xy <= 0 or args.overlap_xy < 0 or args.overlap_xy >= args.tile_xy):
@@ -171,7 +223,54 @@ def main() -> None:
 
         reserved_z_min = None
         prize_allowed = None
-        if args.input_npz:
+        if args.mode == "wsm":
+            from .wsm import load_wsm_npz
+
+            p_npz = Path(args.wsm_npz)
+            meta_path = Path(args.meta_json) if args.meta_json else p_npz.with_name(f"{p_npz.stem}_meta.json")
+            if not meta_path.exists():
+                parser.error("Local WSM unwrap requires --meta-json (or sibling *_meta.json)")
+            try:
+                wsm_d = load_wsm_npz(p_npz)
+            except (ValueError, OSError) as exc:
+                parser.error(str(exc))
+            meta = json.loads(meta_path.read_text())
+            umb = np.array(meta["umbilicus_data"]["local_xy_at_z"], dtype=np.float64)
+            lo = np.array(meta["lo_xyz"], dtype=np.float32)
+            voxel_um = float(args.voxel_um if args.voxel_um is not None else meta.get("voxel_um", 9.0))
+            scroll = args.scroll if args.scroll != "scroll" else meta.get("name", meta.get("scroll", "scroll"))
+            reserved_z_min = meta.get("reserved_z_min")
+            prize_allowed = meta.get("prize_allowed")
+            if not scroll or Path(scroll).name != scroll:
+                parser.error("Expected a scroll name without path components")
+            res_u = unwrap_volume(
+                scroll=scroll,
+                shape_zyx=wsm_d["prob"].shape,
+                wsm=wsm_d,
+                umb_xy_at_z=umb,
+                lo_xyz=lo,
+                voxel_um=voxel_um,
+                out_dir=out,
+                slab_z=args.slab_z,
+                overlap_z=args.overlap_z,
+                tile_xy=args.tile_xy,
+                overlap_xy=args.overlap_xy,
+                cell_stride=args.cell_stride,
+                mesh_step_vx=args.mesh_step,
+                min_sheet_surfels=args.min_sheet_surfels,
+                max_grids=args.max_grids,
+                max_export=args.max_export,
+                relax_iters=args.relax_iters,
+                half_slab_vx=args.half_slab,
+                use_mps=not args.no_mps,
+                do_export_spiral=bool(args.export_spiral),
+                do_render_fibers=bool(args.render_fibers),
+                flatten_method=args.flatten,
+                slim_iters=int(args.slim_iters),
+                reserved_z_min=reserved_z_min,
+                prize_allowed=prize_allowed,
+            )
+        elif args.input_npz:
             p_npz = Path(args.input_npz)
             meta_path = Path(args.meta_json) if args.meta_json else p_npz.with_name(f"{p_npz.stem}_meta.json")
             if not meta_path.exists():
@@ -212,6 +311,8 @@ def main() -> None:
                 use_mps=not args.no_mps,
                 do_export_spiral=bool(args.export_spiral),
                 do_render_fibers=bool(args.render_fibers),
+                flatten_method=args.flatten,
+                slim_iters=int(args.slim_iters),
                 reserved_z_min=reserved_z_min,
                 prize_allowed=prize_allowed,
             )
@@ -267,6 +368,8 @@ def main() -> None:
                 use_mps=not args.no_mps,
                 do_export_spiral=bool(args.export_spiral),
                 do_render_fibers=bool(args.render_fibers),
+                flatten_method=args.flatten,
+                slim_iters=int(args.slim_iters),
             )
         print(json.dumps(res_u["report"], indent=2))
         return
@@ -351,6 +454,8 @@ def main() -> None:
         half_slab_vx=args.half_slab,
         export_tifxyz_dir=out / "tifxyz",
         use_mps=not args.no_mps,
+        use_intrinsic_flatten=bool(args.flatten),
+        slim_iters=int(args.slim_iters),
     )
     report = {
         "scroll": scroll,

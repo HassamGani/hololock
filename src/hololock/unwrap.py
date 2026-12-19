@@ -28,6 +28,7 @@ from eval.metrics import compute_cycle_holonomy_defect_rate, compute_same_wrap_v
 from . import hololock_core
 from .pipeline import run_hololock
 from .spiral import export_spiral
+from .stage2_holonomy import compute_hodge_curl_residual
 from .stage3_mesh import export_grids_to_tifxyz
 from .tifxyz_io import validate_tifxyz
 
@@ -156,9 +157,9 @@ def check_no_radial_collision(
     """Return True iff merging component A and B introduces no radially stacked duplicate wrap."""
     if len(p_a) == 0 or len(p_b) == 0:
         return True
-    sa = p_a[:: max(1, len(p_a) // 400)]
-    na = n_a[:: max(1, len(p_a) // 400)]
-    sb = p_b[:: max(1, len(p_b) // 800)]
+    sa = p_a[:: max(1, len(p_a) // 1200)]
+    na = n_a[:: max(1, len(p_a) // 1200)]
+    sb = p_b[:: max(1, len(p_b) // 2400)]
     dists, nn = cKDTree(sb).query(sa, k=min(8, len(sb)), distance_upper_bound=max_d)
     if dists.ndim == 1:
         dists, nn = dists[:, None], nn[:, None]
@@ -175,6 +176,295 @@ def check_no_radial_collision(
             if hits >= max_hits:
                 return False
     return True
+
+
+def _slice_wsm_block(
+    wsm: dict[str, Any],
+    z0: int,
+    z1: int,
+    y0: int,
+    y1: int,
+    x0: int,
+    x1: int,
+) -> dict[str, Any]:
+    """Slice a dense WSM v3 bundle to `[z0:z1, y0:y1, x0:x1]` without copying unnecessarily."""
+    sl = (slice(z0, z1), slice(y0, y1), slice(x0, x1))
+    return {
+        "prob": wsm["prob"][sl],
+        "normal": wsm["normal"][:, z0:z1, y0:y1, x0:x1],
+        "phase": wsm["phase"][sl],
+        "embedding": wsm["embedding"][:, z0:z1, y0:y1, x0:x1] if wsm.get("embedding") is not None else None,
+        "ct": wsm["ct"][sl] if wsm.get("ct") is not None else None,
+    }
+
+
+def audit_stitched_sheets(
+    grids: list[dict[str, Any]],
+    umb_xy_at_z: np.ndarray,
+    lo_xyz: np.ndarray,
+    vol_shape_zyx: tuple[int, int, int],
+    dz_band: int = 64,
+    min_proj_vx: float = 4.0,
+    max_proj_vx: float = 28.0,
+    perp_tol_vx: float = 3.5,
+    normal_cos_min: float = 0.75,
+    swap_tol_vx: float = 3.5,
+    min_swap_dz_vx: float = 48.0,
+    sample_cap_per_sheet: int = 500,
+) -> dict[str, Any]:
+    """Audit stitched sheets via 3D outward normal-ray projection for duplicate windings and Z-order swaps."""
+    Z = int(vol_shape_zyx[0])
+    lo_f = np.asarray(lo_xyz, dtype=np.float64)
+    umb = np.asarray(umb_xy_at_z, dtype=np.float64)
+    if not grids or Z <= 0 or umb.shape != (Z, 2):
+        return {
+            "ok": True,
+            "sheets_audited": len(grids),
+            "adjacent_wrap_pairs_checked": 0,
+            "duplicate_winding_adjacent_pairs": 0,
+            "duplicate_winding_adjacent_rate": 0.0,
+            "monotone_outward_pairs": 0,
+            "monotone_winding_rate": 1.0,
+            "radial_order_pairs_checked": 0,
+            "radial_order_swaps": 0,
+            "duplicate_winding_examples": [],
+            "swapped_sheet_pairs": [],
+        }
+
+    sheets: list[tuple[str, int, np.ndarray, np.ndarray, np.ndarray, np.ndarray, cKDTree, np.ndarray, np.ndarray]] = []
+
+    for idx, g in enumerate(grids):
+        vm = g["valid"]
+        if not np.any(vm):
+            continue
+        loc = np.asarray(g["xyz"], dtype=np.float32)
+        if "nrm" in g and g["nrm"].shape == loc.shape:
+            n_g = np.asarray(g["nrm"], dtype=np.float32).copy()
+        else:
+            H, W, _ = loc.shape
+            du = np.zeros_like(loc)
+            dv = np.zeros_like(loc)
+            if W >= 3:
+                du[:, 1:-1] = loc[:, 2:] - loc[:, :-2]
+            if W >= 2:
+                du[:, 0] = loc[:, 1] - loc[:, 0]
+                du[:, -1] = loc[:, -1] - loc[:, -2]
+            if H >= 3:
+                dv[1:-1, :] = loc[2:, :] - loc[:-2, :]
+            if H >= 2:
+                dv[0, :] = loc[1, :] - loc[0, :]
+                dv[-1, :] = loc[-1, :] - loc[-2, :]
+            cr = np.cross(du, dv)
+            n_g = cr / (np.linalg.norm(cr, axis=-1, keepdims=True) + 1e-9)
+
+        pts = loc[vm].astype(np.float32)
+        nrm = n_g[vm].astype(np.float32)
+        nlen = np.linalg.norm(nrm, axis=1, keepdims=True)
+        good_n = nlen[:, 0] > 1e-6
+        if not np.any(good_n):
+            continue
+        pts = pts[good_n]
+        nrm = nrm[good_n] / nlen[good_n]
+        # Orient normals radially outward from umbilicus at each vertex's Z slice
+        iz = np.clip(np.rint(pts[:, 2]).astype(np.int32), 0, Z - 1)
+        dot = (
+            nrm[:, 0] * (pts[:, 0] + float(lo_f[0]) - umb[iz, 0])
+            + nrm[:, 1] * (pts[:, 1] + float(lo_f[1]) - umb[iz, 1])
+        )
+        nrm[dot < 0] *= -1.0
+
+        label = str(g.get("name", f"sheet_{int(g.get('sheet_id', idx)):03d}_w{int(g['winding']):+03d}"))
+        w_val = int(g["winding"])
+        t_step = 4 if len(pts) > 2000 else 1
+        t_pts = pts[::t_step]
+        t_nrm = nrm[::t_step]
+        tr = cKDTree(t_pts)
+        bb_lo = t_pts.min(axis=0)
+        bb_hi = t_pts.max(axis=0)
+        sheets.append((label, w_val, pts, nrm, t_pts, t_nrm, tr, bb_lo, bb_hi))
+
+    if len(sheets) < 2:
+        return {
+            "ok": True,
+            "sheets_audited": len(sheets),
+            "adjacent_wrap_pairs_checked": 0,
+            "duplicate_winding_adjacent_pairs": 0,
+            "duplicate_winding_adjacent_rate": 0.0,
+            "monotone_outward_pairs": 0,
+            "monotone_winding_rate": 1.0,
+            "radial_order_pairs_checked": 0,
+            "radial_order_swaps": 0,
+            "duplicate_winding_examples": [],
+            "swapped_sheet_pairs": [],
+        }
+
+    search_r = float(max_proj_vx + 2.0)
+    adj_checked = 0
+    dup_adj = 0
+    mono_out = 0
+    dup_pair_counts: dict[tuple[int, int], tuple[int, float, float]] = {}
+    pair_zbands: dict[tuple[int, int], dict[int, list[float]]] = defaultdict(lambda: defaultdict(list))
+    perp2_max = perp_tol_vx * perp_tol_vx
+
+    for i, (_, wi, pts, nrm, _, _, _, lo_i, hi_i) in enumerate(sheets):
+        step = max(1, len(pts) // max(1, sample_cap_per_sheet))
+        ps = pts[::step]
+        ns = nrm[::step]
+        n_q = len(ps)
+        best_out_d = np.full(n_q, 1e9, dtype=np.float64)
+        best_out_s = np.full(n_q, -1, dtype=np.int32)
+        best_in_d = np.full(n_q, 1e9, dtype=np.float64)
+        best_in_s = np.full(n_q, -1, dtype=np.int32)
+
+        for j, (_, _, _, _, t_pts_j, t_nrm_j, tr_j, lo_j, hi_j) in enumerate(sheets):
+            if j == i:
+                continue
+            if np.any(hi_j + search_r < lo_i) or np.any(hi_i + search_r < lo_j):
+                continue
+            dists, nn = tr_j.query(ps, k=1, distance_upper_bound=search_r)
+            fin = np.isfinite(dists)
+            if not np.any(fin):
+                continue
+            iq = np.nonzero(fin)[0]
+            ij = nn[iq]
+            ncos = np.sum(ns[iq] * t_nrm_j[ij], axis=1)
+            ok_n = ncos >= normal_cos_min
+            if not np.any(ok_n):
+                continue
+            iq = iq[ok_n]
+            ij = ij[ok_n]
+            diff = t_pts_j[ij] - ps[iq]
+            proj = np.sum(diff * ns[iq], axis=1)
+            perp2 = np.sum(diff * diff, axis=1) - proj * proj
+            ok_p = perp2 <= perp2_max
+            if not np.any(ok_p):
+                continue
+            iq = iq[ok_p]
+            proj = proj[ok_p]
+
+            out_m = (proj >= min_proj_vx) & (proj <= max_proj_vx)
+            if np.any(out_m):
+                qi = iq[out_m]
+                pi = proj[out_m]
+                upd = pi < best_out_d[qi]
+                if np.any(upd):
+                    qu = qi[upd]
+                    best_out_d[qu] = pi[upd]
+                    best_out_s[qu] = j
+            in_m = (proj <= -min_proj_vx) & (proj >= -max_proj_vx)
+            if np.any(in_m):
+                qi = iq[in_m]
+                pi = -proj[in_m]
+                upd = pi < best_in_d[qi]
+                if np.any(upd):
+                    qu = qi[upd]
+                    best_in_d[qu] = pi[upd]
+                    best_in_s[qu] = j
+
+        z_bands = np.floor(ps[:, 2] / float(dz_band)).astype(np.int32)
+        for q in range(n_q):
+            zb = int(z_bands[q])
+            sb = int(best_out_s[q])
+            if sb >= 0:
+                adj_checked += 1
+                wb = sheets[sb][1]
+                d_out = float(best_out_d[q])
+                if wb == wi:
+                    dup_adj += 1
+                    pkey = (i, sb)
+                    prev = dup_pair_counts.get(pkey)
+                    if prev is None:
+                        dup_pair_counts[pkey] = (1, float(ps[q, 2]), d_out)
+                    else:
+                        dup_pair_counts[pkey] = (prev[0] + 1, prev[1], prev[2])
+                elif wb > wi:
+                    mono_out += 1
+                key = (i, sb) if i < sb else (sb, i)
+                sproj = d_out if i < sb else -d_out
+                pair_zbands[key][zb].append(sproj)
+            sb_in = int(best_in_s[q])
+            if sb_in >= 0:
+                d_in = float(best_in_d[q])
+                key = (i, sb_in) if i < sb_in else (sb_in, i)
+                sproj = -d_in if i < sb_in else d_in
+                pair_zbands[key][zb].append(sproj)
+
+    dup_examples: list[dict[str, Any]] = []
+    for (sa, sb), (cnt, z_ex, dr_ex) in sorted(dup_pair_counts.items(), key=lambda t: -t[1][0])[:20]:
+        dup_examples.append(
+            {
+                "sheet_a": sheets[sa][0],
+                "sheet_b": sheets[sb][0],
+                "winding": sheets[sa][1],
+                "ray_count": int(cnt),
+                "z_example": round(z_ex, 1),
+                "dr_vx": round(dr_ex, 2),
+            }
+        )
+
+    order_checked = 0
+    swaps = 0
+    swap_examples: list[dict[str, Any]] = []
+    for (sa, sb), zb_map in pair_zbands.items():
+        strong_bands: list[tuple[int, int, float, int]] = []
+        for zb, projs in zb_map.items():
+            if len(projs) < 5:
+                continue
+            arr = np.asarray(projs, dtype=np.float64)
+            med_p = float(np.median(arr))
+            if abs(med_p) < swap_tol_vx:
+                continue
+            sgn = 1 if med_p > 0.0 else -1
+            agree = float(np.mean((arr > 0.0) if sgn > 0 else (arr < 0.0)))
+            if agree >= 0.80:
+                strong_bands.append((zb, sgn, med_p, len(projs)))
+        if len(strong_bands) < 2:
+            continue
+        strong_bands.sort(key=lambda t: t[0])
+        order_checked += 1
+        pos_b = [b for b in strong_bands if b[1] > 0]
+        neg_b = [b for b in strong_bands if b[1] < 0]
+        if not pos_b or not neg_b:
+            continue
+        best_sep = None
+        for bp in pos_b:
+            for bn in neg_b:
+                dz_sep = abs(bp[0] - bn[0]) * float(dz_band)
+                if dz_sep >= min_swap_dz_vx:
+                    if best_sep is None or dz_sep > best_sep[0]:
+                        best_sep = (dz_sep, bp, bn)
+        if best_sep is not None:
+            swaps += 1
+            _, bp, bn = best_sep
+            if len(swap_examples) < 20:
+                swap_examples.append(
+                    {
+                        "sheet_a": sheets[sa][0],
+                        "sheet_b": sheets[sb][0],
+                        "w_a": sheets[sa][1],
+                        "w_b": sheets[sb][1],
+                        "z_pos_band": round((bp[0] + 0.5) * float(dz_band), 1),
+                        "proj_pos_med_vx": round(bp[2], 2),
+                        "rays_pos": int(bp[3]),
+                        "z_neg_band": round((bn[0] + 0.5) * float(dz_band), 1),
+                        "proj_neg_med_vx": round(bn[2], 2),
+                        "rays_neg": int(bn[3]),
+                    }
+                )
+
+    return {
+        "ok": bool(swaps == 0 and dup_adj == 0),
+        "sheets_audited": len(sheets),
+        "adjacent_wrap_pairs_checked": int(adj_checked),
+        "duplicate_winding_adjacent_pairs": int(dup_adj),
+        "duplicate_winding_adjacent_rate": round(float(dup_adj / adj_checked), 5) if adj_checked else 0.0,
+        "monotone_outward_pairs": int(mono_out),
+        "monotone_winding_rate": round(float(mono_out / adj_checked), 5) if adj_checked else 1.0,
+        "radial_order_pairs_checked": int(order_checked),
+        "radial_order_swaps": int(swaps),
+        "duplicate_winding_examples": dup_examples,
+        "swapped_sheet_pairs": swap_examples,
+    }
 
 
 def _canonical_svd_axes(centered: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -540,8 +830,11 @@ def unwrap_volume(
     out_dir: str | Path,
     ct: np.ndarray | None = None,
     m7: np.ndarray | None = None,
+    wsm: dict[str, Any] | None = None,
     fetch_block: Callable[[int, int, int, int, int, int], tuple[np.ndarray, np.ndarray]] | None = None,
+    fetch_wsm_block: Callable[[int, int, int, int, int, int], dict[str, Any]] | None = None,
     fetch_ct: Callable[[int, int, int, int, int, int], np.ndarray] | None = None,
+    prob_thresh: float | None = None,
     slab_z: int = 384,
     overlap_z: int = 96,
     tile_xy: int | None = None,
@@ -558,13 +851,20 @@ def unwrap_volume(
     use_defrag: bool = True,
     do_export_spiral: bool = False,
     do_render_fibers: bool = False,
+    flatten_method: str = "lscm_slim",
+    slim_iters: int = 8,
+    max_solve_verts: int = 16000,
     reserved_z_min: int | None = None,
     prize_allowed: bool | None = None,
     verbose: bool = True,
 ) -> dict[str, Any]:
     """Run multi-slab and optional XY-tiled HoloLock unwrapping with global zero-holonomy stitching."""
-    if (ct is None or m7 is None) and fetch_block is None:
-        raise ValueError("Provide either (ct, m7) arrays or a fetch_block callback")
+    has_m7 = (ct is not None and m7 is not None) or (fetch_block is not None)
+    has_wsm = (wsm is not None) or (fetch_wsm_block is not None)
+    if has_m7 == has_wsm:
+        raise ValueError("Provide either (ct, m7)/fetch_block OR wsm/fetch_wsm_block (not both)")
+    mode = "wsm" if has_wsm else "m7"
+    p_thresh = float(prob_thresh if prob_thresh is not None else (0.5 if mode == "wsm" else 0.24))
     if voxel_um <= 0 or not np.isfinite(voxel_um):
         raise ValueError(f"Expected positive finite voxel_um, got {voxel_um}")
     if mesh_step_vx <= 0 or cell_stride < 1 or half_slab_vx <= 0:
@@ -589,7 +889,7 @@ def unwrap_volume(
     seams = plan["seams"]
     if verbose:
         print(
-            f"[UNWRAP] {scroll}: shape={(Z, Y, X)} ({voxel_um:.3f} um) -> "
+            f"[UNWRAP] {scroll} (mode={mode}): shape={(Z, Y, X)} ({voxel_um:.3f} um) -> "
             f"grid={plan['grid_shape']} ({len(blocks)} blocks, {len(seams)} seams)"
         )
 
@@ -598,27 +898,53 @@ def unwrap_volume(
     for blk in blocks:
         bi = blk["index"]
         z0, z1, y0, y1, x0, x1 = blk["bounds_zyx"]
-        if fetch_block is not None:
-            ct_b, m7_b = fetch_block(z0, z1, y0, y1, x0, x1)
-        else:
-            assert ct is not None and m7 is not None
-            ct_b = ct[z0:z1, y0:y1, x0:x1]
-            m7_b = m7[z0:z1, y0:y1, x0:x1]
         blk_lo = np.array([lo_f[0] + x0, lo_f[1] + y0, lo_f[2] + z0], dtype=np.float32)
-        res = run_hololock(
-            scroll=f"{scroll}_b{bi}",
-            ct=ct_b,
-            m7=m7_b,
-            umb_xy_at_z=umb[z0:z1],
-            lo_xyz=blk_lo,
-            cell_stride=cell_stride,
-            mesh_step_vx=mesh_step_vx,
-            use_coupled_opt=False,
-            use_adaptive_slab=False,
-            use_mps=use_mps,
-            use_ct_bridge=use_ct_bridge,
-            use_defrag=use_defrag,
-        )
+        if mode == "wsm":
+            if fetch_wsm_block is not None:
+                wsm_b = fetch_wsm_block(z0, z1, y0, y1, x0, x1)
+            else:
+                assert wsm is not None
+                wsm_b = _slice_wsm_block(wsm, z0, z1, y0, y1, x0, x1)
+            res = run_hololock(
+                scroll=f"{scroll}_b{bi}",
+                ct=None,
+                m7=None,
+                wsm=wsm_b,
+                prob_thresh=p_thresh,
+                umb_xy_at_z=umb[z0:z1],
+                lo_xyz=blk_lo,
+                cell_stride=cell_stride,
+                mesh_step_vx=mesh_step_vx,
+                use_coupled_opt=False,
+                use_adaptive_slab=False,
+                use_mps=use_mps,
+                use_ct_bridge=False,
+                use_defrag=False,
+                use_intrinsic_flatten=False,
+            )
+        else:
+            if fetch_block is not None:
+                ct_b, m7_b = fetch_block(z0, z1, y0, y1, x0, x1)
+            else:
+                assert ct is not None and m7 is not None
+                ct_b = ct[z0:z1, y0:y1, x0:x1]
+                m7_b = m7[z0:z1, y0:y1, x0:x1]
+            res = run_hololock(
+                scroll=f"{scroll}_b{bi}",
+                ct=ct_b,
+                m7=m7_b,
+                prob_thresh=p_thresh,
+                umb_xy_at_z=umb[z0:z1],
+                lo_xyz=blk_lo,
+                cell_stride=cell_stride,
+                mesh_step_vx=mesh_step_vx,
+                use_coupled_opt=False,
+                use_adaptive_slab=False,
+                use_mps=use_mps,
+                use_ct_bridge=use_ct_bridge,
+                use_defrag=use_defrag,
+                use_intrinsic_flatten=False,
+            )
         pos_v = res.pos.copy()
         pos_v[:, 0] += float(x0)
         pos_v[:, 1] += float(y0)
@@ -671,10 +997,11 @@ def unwrap_volume(
     n_sheets_all = len(sheet_map)
 
     # Match surfels across every overlapping 3D seam (axis 0=Z, 1=Y, 2=X)
-    seam_votes_by_pair: dict[tuple[int, int], list[tuple[int, int, int, float, float]]] = {}
-    seam_votes_all: list[tuple[int, int, int, float, float]] = []
+    seam_votes_by_pair: dict[tuple[int, int], list[tuple[int, int, int, float, float, float]]] = {}
+    seam_votes_all: list[tuple[int, int, int, float, float, float]] = []
     seam_residuals_vx: list[float] = []
     per_seam: list[dict[str, Any]] = []
+    seam_overlap_boxes: dict[tuple[int, int], tuple[int, int, int, int, int, int]] = {}
     axis_names = ("z", "y", "x")
     pos_col_for_axis = {0: 2, 1: 1, 2: 0}
 
@@ -684,6 +1011,7 @@ def unwrap_volume(
         y_lo, y_hi = max(ba[2], bb[2]), min(ba[3], bb[3])
         x_lo, x_hi = max(ba[4], bb[4]), min(ba[5], bb[5])
         z_lo, z_hi = max(ba[0], bb[0]), min(ba[1], bb[1])
+        seam_overlap_boxes[(bi, bj)] = (z_lo, z_hi, y_lo, y_hi, x_lo, x_hi)
 
         def _ov_mask(sn: dict[str, Any]) -> np.ndarray:
             p = sn["pos"]
@@ -698,7 +1026,7 @@ def unwrap_volume(
         pa, na, sida = sa["pos"][ma], sa["normal"][ma], sa["sheet_id"][ma]
         pb, nb, sidb = sb["pos"][mb], sb["normal"][mb], sb["sheet_id"][mb]
 
-        votes_this: list[tuple[int, int, int, float, float]] = []
+        votes_this: list[tuple[int, int, int, float, float, float]] = []
         res_this: list[float] = []
         matched_pairs = 0
         if len(pa) and len(pb):
@@ -707,21 +1035,33 @@ def unwrap_volume(
             ia = np.nonzero(fin)[0]
             ib = nn[ia]
             ncos = np.sum(na[ia] * nb[ib], axis=1)
-            ok = ncos >= 0.85
-            ia, ib, dk, ncos = ia[ok], ib[ok], dists[ia[ok]], ncos[ok]
+            n_mid = na[ia] + nb[ib]
+            n_mid /= np.maximum(np.linalg.norm(n_mid, axis=1, keepdims=True), 1e-9)
+            dn = np.abs(np.sum((pb[ib] - pa[ia]) * n_mid, axis=1))
+            ok = (ncos >= 0.85) & (dn <= 2.4)
+            ia, ib, dk, ncos, dn = ia[ok], ib[ok], dists[ia[ok]], ncos[ok], dn[ok]
             matched_pairs = int(len(ia))
 
             pair_d: dict[tuple[int, int], list[float]] = defaultdict(list)
             pair_c: dict[tuple[int, int], list[float]] = defaultdict(list)
-            for u_i, v_i, dv, cv in zip(ia.tolist(), ib.tolist(), dk.tolist(), ncos.tolist()):
+            pair_dn: dict[tuple[int, int], list[float]] = defaultdict(list)
+            for u_i, v_i, dv, cv, dnv in zip(ia.tolist(), ib.tolist(), dk.tolist(), ncos.tolist(), dn.tolist()):
                 ga = sheet_map[(bi, int(sida[u_i]))]
                 gb = sheet_map[(bj, int(sidb[v_i]))]
                 pair_d[(ga, gb)].append(float(dv))
                 pair_c[(ga, gb)].append(float(cv))
+                pair_dn[(ga, gb)].append(float(dnv))
 
             for (ga, gb), dlist in pair_d.items():
                 if len(dlist) >= 6:
-                    vote = (ga, gb, len(dlist), float(np.median(dlist)), float(np.median(pair_c[(ga, gb)])))
+                    vote = (
+                        ga,
+                        gb,
+                        len(dlist),
+                        float(np.median(dlist)),
+                        float(np.median(pair_c[(ga, gb)])),
+                        float(np.median(pair_dn[(ga, gb)])),
+                    )
                     votes_this.append(vote)
                     seam_votes_all.append(vote)
                     seam_residuals_vx.extend(dlist)
@@ -745,29 +1085,79 @@ def unwrap_volume(
                 flush=True,
             )
 
-    # Global cycle-consistent integer winding shift solve across all 3D block seams
-    if verbose:
-        print(f"  [SOLVE] {n_sheets_all:,} block sheets, {len(seam_votes_all):,} seam links", flush=True)
+    # Direct global integer winding solve coupling cross-seam k=0 and intra-block radial k=+-1 edges
     edge_dedup: dict[tuple[int, int], tuple[int, float, int]] = {}
-    for ga, gb, cnt, md, mc in seam_votes_all:
-        a, b, k = (ga, gb, sheet_local_w[ga] - sheet_local_w[gb]) if ga < gb else (gb, ga, sheet_local_w[gb] - sheet_local_w[ga])
-        w_e = float(cnt) * mc / (1.0 + 0.35 * md)
+    for ga, gb, cnt, md, mc, med_dn in seam_votes_all:
+        if ga == gb or sheet_block[ga] == sheet_block[gb]:
+            continue
+        a, b = (ga, gb) if ga < gb else (gb, ga)
+        w_e = float(cnt) * mc / (1.0 + 0.35 * md + 0.5 * med_dn)
         prev = edge_dedup.get((a, b))
         if prev is None or prev[2] == 1 or w_e > prev[1]:
-            edge_dedup[(a, b)] = (k, w_e, 0)
+            edge_dedup[(a, b)] = (0, w_e, 0)
 
+    radial_pair_dir: dict[tuple[int, int], int] = {}
+    n_radial_links = 0
     for bi, bn in enumerate(block_nodes):
         if not bn["act"].any():
             continue
-        b_gids = [sheet_map[(bi, int(ls))] for ls in sorted(np.unique(bn["sheet_id"][bn["act"]]))]
-        if len(b_gids) >= 2:
-            hub = max(b_gids, key=lambda g: sheet_sizes[g])
-            for g in b_gids:
-                if g == hub:
-                    continue
-                a, b = (hub, g) if hub < g else (g, hub)
-                if (a, b) not in edge_dedup:
-                    edge_dedup[(a, b)] = (0, 1.5, 1)
+        seu, sev, sek, sekd = block_edges[bi]
+        if len(seu) == 0:
+            continue
+        m_rad = (sekd == 1) & (sek != 0)
+        if not m_rad.any():
+            continue
+        su, sv, sk = seu[m_rad], sev[m_rad], sek[m_rad]
+        lu, lv = bn["sheet_id"][su], bn["sheet_id"][sv]
+        ok_r = (lu >= 0) & (lv >= 0) & (lu != lv)
+        if not ok_r.any():
+            continue
+        lu, lv, sk = lu[ok_r], lv[ok_r], np.sign(sk[ok_r]).astype(np.int32)
+        max_ls = int(max(lu.max(), lv.max()))
+        lsid_to_gid = np.full(max_ls + 1, -1, dtype=np.int32)
+        for (blk_i, lsid), gid in sheet_map.items():
+            if blk_i == bi and lsid <= max_ls:
+                lsid_to_gid[lsid] = gid
+        gu, gv = lsid_to_gid[lu], lsid_to_gid[lv]
+        ok_g = (gu >= 0) & (gv >= 0) & (gu != gv)
+        if not ok_g.any():
+            continue
+        gu, gv, sk = gu[ok_g], gv[ok_g], sk[ok_g]
+        swap = gu > gv
+        a_arr = np.where(swap, gv, gu).astype(np.int64)
+        b_arr = np.where(swap, gu, gv).astype(np.int64)
+        dk_arr = np.where(swap, -sk, sk)
+        pair_key = (a_arr << 32) | b_arr
+        pos_m = dk_arr > 0
+        neg_m = dk_arr < 0
+        ukeys = np.unique(pair_key)
+        pos_k, pos_c = np.unique(pair_key[pos_m], return_counts=True) if pos_m.any() else (np.zeros(0, np.int64), np.zeros(0, np.int64))
+        neg_k, neg_c = np.unique(pair_key[neg_m], return_counts=True) if neg_m.any() else (np.zeros(0, np.int64), np.zeros(0, np.int64))
+        pos_map = dict(zip(pos_k.tolist(), pos_c.tolist()))
+        neg_map = dict(zip(neg_k.tolist(), neg_c.tolist()))
+        for kv in ukeys.tolist():
+            np_cnt = int(pos_map.get(kv, 0))
+            nn_cnt = int(neg_map.get(kv, 0))
+            tot_cnt = np_cnt + nn_cnt
+            maj = max(np_cnt, nn_cnt)
+            if maj < 3 or (float(maj) / float(tot_cnt)) < 0.75:
+                continue
+            a_i = int(kv >> 32)
+            b_i = int(kv & 0xFFFFFFFF)
+            if (a_i, b_i) in edge_dedup and edge_dedup[(a_i, b_i)][2] == 0:
+                continue
+            ek_val = 1 if np_cnt > nn_cnt else -1
+            edge_dedup[(a_i, b_i)] = (ek_val, float(maj), 1)
+            radial_pair_dir[(a_i, b_i)] = ek_val
+            radial_pair_dir[(b_i, a_i)] = -ek_val
+            n_radial_links += 1
+
+    if verbose:
+        print(
+            f"  [SOLVE] {n_sheets_all:,} block sheets, {len(seam_votes_all):,} seam links, "
+            f"{n_radial_links:,} intra-block radial (+1) links",
+            flush=True,
+        )
 
     if edge_dedup and n_sheets_all > 0:
         keys = sorted(edge_dedup.keys())
@@ -776,25 +1166,41 @@ def unwrap_volume(
         ek = np.array([edge_dedup[k][0] for k in keys], dtype=np.int32)
         ew = np.array([edge_dedup[k][1] for k in keys], dtype=np.float32)
         ekd = np.array([edge_dedup[k][2] for k in keys], dtype=np.uint8)
+        _, block_hodge_res = compute_hodge_curl_residual(n_sheets_all, eu, ev, ek, ew)
         lock = hololock_core.holonomy_lock(
-            n_sheets_all, eu, ev, ek, ew, np.zeros(len(eu), np.float32), max_rounds=60, res_weight=1.0
+            n_sheets_all, eu, ev, ek, ew, block_hodge_res, max_rounds=80, res_weight=3.0
         )
         alive = lock["alive"].astype(bool)
-        shifts = hololock_core.solve_l1_winding(n_sheets_all, eu[alive], ev[alive], ek[alive], ew[alive], max_iters=80)
-        global_w = np.array([sheet_local_w[g] + int(shifts[g]) for g in range(n_sheets_all)], dtype=np.int32)
+        global_w = hololock_core.solve_l1_winding(
+            n_sheets_all, eu[alive], ev[alive], ek[alive], ew[alive], max_iters=120
+        ).astype(np.int32)
         sm = ekd == 0
-        seam_consistency = float(((shifts[ev[sm]] - shifts[eu[sm]]) == ek[sm]).mean()) if sm.any() else 1.0
+        rm = ekd == 1
+        seam_consistency = float(((global_w[ev[sm]] - global_w[eu[sm]]) == ek[sm]).mean()) if sm.any() else 1.0
+        radial_consistency = float(((global_w[ev[rm]] - global_w[eu[rm]]) == ek[rm]).mean()) if rm.any() else 1.0
+        init_bad_tri = int(lock["init_tri_bad"])
+        final_bad_tri = int(lock["final_tri_bad"])
         init_bad_quad = int(lock["init_quad_bad"])
         final_bad_quad = int(lock["final_quad_bad"])
+        # Retain radial-direction pairs supported by the solved global winding
+        alive_rad = alive & rm & ((global_w[ev] - global_w[eu]) == ek)
+        radial_pair_dir = {}
+        for a_i, b_i, k_i in zip(eu[alive_rad].tolist(), ev[alive_rad].tolist(), ek[alive_rad].tolist()):
+            radial_pair_dir[(a_i, b_i)] = int(k_i)
+            radial_pair_dir[(b_i, a_i)] = -int(k_i)
     else:
         global_w = np.array(sheet_local_w, dtype=np.int32)
         seam_consistency = 1.0
+        radial_consistency = 1.0
+        init_bad_tri = 0
+        final_bad_tri = 0
         init_bad_quad = 0
         final_bad_quad = 0
 
-    # Per-seam mutual best-match union with same-block exclusion and radial non-collision check
+    # Per-seam mutual best-match union with radial-order monotonicity & conflict veto
     parent = list(range(n_sheets_all))
     comp_blocks: dict[int, set[int]] = {g: {sheet_block[g]} for g in range(n_sheets_all)}
+    comp_members: dict[int, set[int]] = {g: {g} for g in range(n_sheets_all)}
     comp_pts: dict[int, list[np.ndarray]] = {g: [sheet_pts_cache[g]] for g in range(n_sheets_all)}
     comp_nrm: dict[int, list[np.ndarray]] = {g: [sheet_nrm_cache[g]] for g in range(n_sheets_all)}
 
@@ -804,37 +1210,108 @@ def unwrap_volume(
             a = parent[a]
         return a
 
+    ov_geom_cache: dict[tuple[tuple[int, int], int], tuple[float, float, float, float, float] | None] = {}
+
+    def _seam_geom(seam_key: tuple[int, int], gid: int) -> tuple[float, float, float, float, float] | None:
+        ck = (seam_key, gid)
+        if ck in ov_geom_cache:
+            return ov_geom_cache[ck]
+        pts = sheet_pts_cache[gid]
+        z_lo, z_hi, y_lo, y_hi, x_lo, x_hi = seam_overlap_boxes[seam_key]
+        m = (
+            (pts[:, 2] >= z_lo) & (pts[:, 2] < z_hi)
+            & (pts[:, 1] >= y_lo) & (pts[:, 1] < y_hi)
+            & (pts[:, 0] >= x_lo) & (pts[:, 0] < x_hi)
+        )
+        p_use = pts[m] if int(m.sum()) >= 4 else pts
+        iz = np.clip(np.rint(p_use[:, 2]).astype(np.int32), 0, Z - 1)
+        dx = p_use[:, 0] + float(lo_f[0]) - umb[iz, 0]
+        dy = p_use[:, 1] + float(lo_f[1]) - umb[iz, 1]
+        r = np.hypot(dx, dy)
+        th = np.arctan2(dy, dx)
+        th0 = float(np.angle(np.mean(np.exp(1j * th))))
+        th_u = np.angle(np.exp(1j * (th - th0)))
+        val = (
+            float(np.median(r)),
+            float(np.median(p_use[:, 2])),
+            float(p_use[:, 2].max() - p_use[:, 2].min()),
+            th0,
+            float(np.percentile(np.abs(th_u), 90)),
+        )
+        ov_geom_cache[ck] = val
+        return val
+
     cand_merges: list[tuple[int, int, int, float, float]] = []
-    for (bi, bj), votes_this in seam_votes_by_pair.items():
+    radial_order_vetoes = 0
+    for seam_key, votes_this in seam_votes_by_pair.items():
         best_fwd: dict[int, tuple[int, int]] = {}
         best_rev: dict[int, tuple[int, int]] = {}
-        for ga, gb, cnt, md, mc in votes_this:
-            if global_w[ga] != global_w[gb] or cnt < 12 or md > 2.4 or mc < 0.90:
+        for ga, gb, cnt, md, mc, med_dn in votes_this:
+            if global_w[ga] != global_w[gb] or cnt < 12 or md > 2.4 or med_dn > 1.6 or mc < 0.90:
                 continue
             if cnt > best_fwd.get(ga, (-1, -1))[1]:
                 best_fwd[ga] = (gb, cnt)
             if cnt > best_rev.get(gb, (-1, -1))[1]:
                 best_rev[gb] = (ga, cnt)
-        for ga, gb, cnt, md, mc in votes_this:
-            if global_w[ga] != global_w[gb] or cnt < 12 or md > 2.4 or mc < 0.90:
+        mutual_this: list[tuple[int, int, int, float, float]] = []
+        for ga, gb, cnt, md, mc, med_dn in votes_this:
+            if global_w[ga] != global_w[gb] or cnt < 12 or md > 2.4 or med_dn > 1.6 or mc < 0.90:
                 continue
             if best_fwd.get(ga, (-1, -1))[0] == gb and best_rev.get(gb, (-1, -1))[0] == ga:
-                cand_merges.append((ga, gb, cnt, md, mc))
+                mutual_this.append((ga, gb, cnt, md, mc))
+        accepted_this: list[tuple[int, int]] = []
+        for ga, gb, cnt, md, mc in sorted(mutual_this, key=lambda t: -t[2]):
+            bad = False
+            g_a = _seam_geom(seam_key, ga)
+            g_b = _seam_geom(seam_key, gb)
+            for ga0, gb0 in accepted_this:
+                da = radial_pair_dir.get((ga0, ga))
+                db = radial_pair_dir.get((gb0, gb))
+                if da is not None and db is not None and da == -db:
+                    bad = True
+                    break
+                if g_a is not None and g_b is not None:
+                    g_a0 = _seam_geom(seam_key, ga0)
+                    g_b0 = _seam_geom(seam_key, gb0)
+                    if g_a0 is not None and g_b0 is not None:
+                        ra, za, zsa, tha, thsa = g_a
+                        ra0, za0, zsa0, tha0, thsa0 = g_a0
+                        rb, _, _, _, _ = g_b
+                        rb0, _, _, _, _ = g_b0
+                        dth = abs(float(np.angle(np.exp(1j * (tha - tha0)))))
+                        if (
+                            abs(za - za0) <= 0.5 * (zsa + zsa0) + 12.0
+                            and dth <= max(thsa + thsa0, 0.08)
+                            and abs(ra - ra0) >= 4.0
+                            and abs(rb - rb0) >= 4.0
+                            and (ra - ra0) * (rb - rb0) < 0.0
+                        ):
+                            bad = True
+                            break
+            if bad:
+                radial_order_vetoes += 1
+                continue
+            accepted_this.append((ga, gb))
+            cand_merges.append((ga, gb, cnt, md, mc))
 
     for ga, gb, cnt, md, mc in sorted(cand_merges, key=lambda t: -t[2]):
         ra, rb = find(ga), find(gb)
         if ra == rb or (comp_blocks[ra] & comp_blocks[rb]):
             continue
+        if any((u, v) in radial_pair_dir for u in comp_members[ra] for v in comp_members[rb]):
+            continue
         pa_c = np.concatenate(comp_pts[ra], axis=0)
         na_c = np.concatenate(comp_nrm[ra], axis=0)
         pb_c = np.concatenate(comp_pts[rb], axis=0)
-        if not check_no_radial_collision(pa_c, na_c, pb_c):
+        nb_c = np.concatenate(comp_nrm[rb], axis=0)
+        if not check_no_radial_collision(pa_c, na_c, pb_c) or not check_no_radial_collision(pb_c, nb_c, pa_c):
             continue
         parent[rb] = ra
         comp_blocks[ra] |= comp_blocks[rb]
+        comp_members[ra] |= comp_members[rb]
         comp_pts[ra].extend(comp_pts[rb])
         comp_nrm[ra].extend(comp_nrm[rb])
-        del comp_blocks[rb], comp_pts[rb], comp_nrm[rb]
+        del comp_blocks[rb], comp_members[rb], comp_pts[rb], comp_nrm[rb]
 
     # Disjoint midpoint ownership filtering prevents duplicate surfels in Z/Y/X overlaps
     if verbose:
@@ -921,6 +1398,8 @@ def unwrap_volume(
         if s_val >= 0:
             sheet_indices[s_val].append(idx_i)
 
+    from .flatten import compute_grid_distortion, flatten_grid_intrinsic
+
     n_unique_keep = min(len(remap), max_grids)
     grids_all: list[dict[str, Any]] = []
     for new_sid in range(n_unique_keep):
@@ -929,6 +1408,20 @@ def unwrap_volume(
         if g is None or int(g["valid"].sum()) < 16:
             continue
         relax_sheet_isometric(g, (Z, Y, X), dev=None, iters=relax_iters)
+        if flatten_method == "lscm_slim" and int(g["valid"].sum()) >= 64:
+            xyz_f, nrm_f, val_f, f_info = flatten_grid_intrinsic(
+                g["xyz"],
+                g["valid"],
+                g["nrm"],
+                step_vx=float(g["step_vx"]),
+                slim_iters=slim_iters,
+                max_solve_verts=max_solve_verts,
+            )
+            if f_info.get("applied") and int(val_f.sum()) >= 16:
+                g["xyz"] = xyz_f
+                g["nrm"] = nrm_f
+                g["valid"] = val_f
+                g["flatten_metrics"] = f_info
         wv, wc = np.unique(cat_wind[idxs], return_counts=True)
         g["sheet_id"] = new_sid
         g["winding"] = int(wv[np.argmax(wc)])
@@ -938,6 +1431,9 @@ def unwrap_volume(
     vx2_to_cm2 = (float(voxel_um) * 1e-4) ** 2
     full_height = 0
     edge_errs: list[np.ndarray] = []
+    shear_meds: list[float] = []
+    sd_vals: list[float] = []
+    flipped_total = 0
     for g in grids_all:
         vm = g["valid"]
         xyz = g["xyz"]
@@ -953,6 +1449,12 @@ def unwrap_volume(
             if float(zs.max() - zs.min()) >= float(Z) * 0.72:
                 full_height += 1
         g["area_cm2"] = area_cm2
+        d_m = g["flatten_metrics"]["after"] if "flatten_metrics" in g else compute_grid_distortion(xyz, vm, step)
+        if np.isfinite(d_m["shear_deg_med"]):
+            shear_meds.append(float(d_m["shear_deg_med"]))
+        if np.isfinite(d_m["sym_dirichlet"]):
+            sd_vals.append(float(d_m["sym_dirichlet"]))
+        flipped_total += int(d_m["flipped_triangles"])
         vu = vm[:, :-1] & vm[:, 1:]
         vv = vm[:-1, :] & vm[1:, :]
         if vu.any():
@@ -966,7 +1468,20 @@ def unwrap_volume(
 
     # Render top exported sheets against ALL active scene surfels for accurate zero-bleed verification
     ct_source: np.ndarray | Callable[[int, int, int, int, int, int], np.ndarray]
-    if ct is not None:
+    if mode == "wsm":
+        if wsm is not None:
+            ct_source = wsm["ct"] if wsm.get("ct") is not None else wsm["prob"]
+        elif fetch_ct is not None:
+            ct_source = fetch_ct
+        else:
+            assert fetch_wsm_block is not None
+
+            def _fetch_wsm_ct(z0: int, z1: int, y0: int, y1: int, x0: int, x1: int) -> np.ndarray:
+                wb = fetch_wsm_block(z0, z1, y0, y1, x0, x1)
+                return wb["ct"] if wb.get("ct") is not None else wb["prob"]
+
+            ct_source = _fetch_wsm_ct
+    elif ct is not None:
         ct_source = ct
     elif fetch_ct is not None:
         ct_source = fetch_ct
@@ -1002,6 +1517,11 @@ def unwrap_volume(
 
     tf_paths = export_grids_to_tifxyz(grids_all, out_p / "tifxyz", lo_f, prefix=scroll, max_export=max_export)
     tf_ok = sum(int(validate_tifxyz(p)["ok"]) for p in tf_paths)
+    exported_grids = sorted(grids_all, key=lambda g: -int(g["valid"].sum()))[:max_export]
+    for g, p_tf in zip(exported_grids, tf_paths):
+        g["name"] = Path(p_tf).name
+
+    post_stitch_audit = audit_stitched_sheets(exported_grids, umb, lo_f, (Z, Y, X))
 
     spiral_audit: dict[str, Any] | None = None
     if do_export_spiral:
@@ -1014,7 +1534,7 @@ def unwrap_volume(
             sheet_id=cat_sid,
             winding=cat_wind,
             scroll=scroll,
-            method="HoloLock_Unwrap_v050",
+            method="HoloLock_WSM_Unwrap_v051" if mode == "wsm" else "HoloLock_Unwrap_v051",
         )
         export_spiral(sp_obj, lo_f, out_p / "winding_inference")
         spiral_audit = verify_spiral_dir(out_p / "winding_inference")
@@ -1026,6 +1546,7 @@ def unwrap_volume(
     largest_cm2 = float(sheet_areas[0]) if sheet_areas else 0.0
     report: dict[str, Any] = {
         "scroll": scroll,
+        "mode": mode,
         "voxel_um": float(voxel_um),
         "volume_shape_zyx": [Z, Y, X],
         "physical_size_mm": [round(Z * voxel_um * 1e-3, 2), round(Y * voxel_um * 1e-3, 2), round(X * voxel_um * 1e-3, 2)],
@@ -1053,7 +1574,12 @@ def unwrap_volume(
         "unique_windings_active": int(len(np.unique(cat_wind[act_m]))) if act_m.any() else 0,
         "winding_span_active": int(cat_wind[act_m].max() - cat_wind[act_m].min() + 1) if act_m.any() else 0,
         "seam_links": len(seam_votes_all),
+        "intra_block_radial_links": int(n_radial_links),
         "seam_winding_consistency": round(seam_consistency, 4),
+        "radial_winding_consistency": round(radial_consistency, 4),
+        "radial_order_vetoes": int(radial_order_vetoes),
+        "seam_init_bad_tri": init_bad_tri,
+        "seam_final_bad_tri": final_bad_tri,
         "seam_init_bad_quad": init_bad_quad,
         "seam_final_bad_quad": final_bad_quad,
         "seam_resid_med_vx": round(float(np.median(seam_residuals_vx)), 3) if seam_residuals_vx else 0.0,
@@ -1063,8 +1589,13 @@ def unwrap_volume(
         "retained_inconsistent_edges": ret_inconsistent,
         "retained_cycle_holonomy": ret_hol,
         "dup_wrap_violation_rate": round(dup_w, 5),
+        "post_stitch_audit": post_stitch_audit,
         "iso10": round(float((ee <= 0.10).mean()), 4),
         "edge_stretch_med": round(float(np.median(ee)), 4),
+        "flatten_method": flatten_method,
+        "shear_deg_med": round(float(np.median(shear_meds)), 3) if shear_meds else float("nan"),
+        "sym_dirichlet_med": round(float(np.median(sd_vals)), 4) if sd_vals else float("nan"),
+        "flipped_triangles_total": int(flipped_total),
         "slab_bleed_through_rate": round(bleed_mean, 5),
         "tifxyz_audit": {"valid_count": tf_ok, "total_exported": len(tf_paths)},
         "spiral_fitting": spiral_audit,
@@ -1078,6 +1609,9 @@ def unwrap_volume(
             f"[UNWRAP DONE] {scroll}: {len(grids_all)} sheets ({full_height} full-height, "
             f"{report['sheets_ge_1cm2']} >=1 cm^2), total={total_area_cm2:.2f} cm^2, "
             f"largest={largest_cm2:.2f} cm^2, seam={seam_consistency * 100:.1f}%, "
+            f"radial={radial_consistency * 100:.1f}% ({n_radial_links} links), "
+            f"swaps={post_stitch_audit['radial_order_swaps']}, "
+            f"dupAdj={post_stitch_audit['duplicate_winding_adjacent_pairs']}, "
             f"hol={ret_hol['cycle_defect_rate'] * 100:.3f}%, dupW={dup_w * 100:.3f}%, "
             f"bleed={bleed_mean * 100:.2f}%, t={elapsed:.1f}s"
         )

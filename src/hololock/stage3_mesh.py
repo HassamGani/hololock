@@ -321,6 +321,11 @@ def optimize_coupled_sheets(
     opt_iters: int = 55,
     use_mps: bool = True,
     use_ct_refine=True,
+    use_intrinsic_flatten: bool = True,
+    slim_iters: int = 8,
+    max_solve_verts: int = 16000,
+    flatten_min_shear_deg: float = 4.0,
+    flatten_max_iso10: float = 0.92,
 ) -> list[dict[str, Any]]:
     """Build and jointly optimize coupled multi-sheet tifxyz quadmeshes."""
     pos = surfels["pos"]
@@ -430,6 +435,34 @@ def optimize_coupled_sheets(
     for i, g in enumerate(grids):
         g["xyz"][g["valid"]] = relaxed[node_offsets[i]:node_offsets[i+1]]
         g["opt_bar_viol"] = violations
+    if use_intrinsic_flatten:
+        from .flatten import compute_grid_distortion, flatten_grid_intrinsic
+
+        for g in grids:
+            if int(g["valid"].sum()) < 64:
+                continue
+            step_f = float(g["step_vx"])
+            dm = compute_grid_distortion(g["xyz"], g["valid"], step_f)
+            needs_flat = (
+                (np.isfinite(dm["shear_deg_med"]) and dm["shear_deg_med"] > flatten_min_shear_deg)
+                or dm["iso10"] < flatten_max_iso10
+                or (np.isfinite(dm["sym_dirichlet"]) and dm["sym_dirichlet"] > 4.10)
+            )
+            if not needs_flat:
+                continue
+            xyz_f, nrm_f, val_f, f_info = flatten_grid_intrinsic(
+                g["xyz"],
+                g["valid"],
+                g["nrm"],
+                step_vx=step_f,
+                slim_iters=slim_iters,
+                max_solve_verts=max_solve_verts,
+            )
+            if f_info.get("applied") and int(val_f.sum()) >= 16:
+                g["xyz"] = xyz_f
+                g["nrm"] = nrm_f
+                g["valid"] = val_f
+                g["flatten_metrics"] = f_info
     return grids
 
 

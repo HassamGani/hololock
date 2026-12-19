@@ -20,6 +20,7 @@
 #include "charts.hpp"
 #include "mesh.hpp"
 #include "graph.hpp"
+#include "flatten.hpp"
 
 namespace py = pybind11;
 
@@ -684,6 +685,7 @@ PYBIND11_MODULE(hololock_core, m) {
     bind_crest(m);
     bind_charts(m);
     bind_mesh(m);
+    bind_flatten(m);
     m.def("components", &graph::components);
     m.def("build_surfel_graph", &graph::build);
     m.def("decouple_necks", &decouple_necks);

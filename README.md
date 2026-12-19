@@ -5,7 +5,21 @@ HoloLock traces papyrus sheets in Herculaneum CT volumes on CPU. Use aligned CT 
 [![CI](https://github.com/HassamGani/hololock/actions/workflows/ci.yml/badge.svg)](https://github.com/HassamGani/hololock/actions/workflows/ci.yml)
 [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/HassamGani/hololock/blob/main/examples/hololock_colab_quickstart.ipynb)
 
-**HoloLock 0.5.0** · [Colab quickstart](examples/hololock_colab_quickstart.ipynb) · [Three-command quickstart](examples/quickstart.md) · [Docker and build instructions](CONTRIBUTING.md) · [Benchmark report](BENCHMARKS.md) · [MIT license](LICENSE)
+**HoloLock 0.5.1** · [Colab quickstart](examples/hololock_colab_quickstart.ipynb) · [Three-command quickstart](examples/quickstart.md) · [Docker and build instructions](CONTRIBUTING.md) · [Benchmark report](BENCHMARKS.md) · [MIT license](LICENSE)
+
+### Highlights in `0.5.1`
+- **Intrinsic Conformal (LSCM) + ARAP + Symmetric Dirichlet (SLIM) UV flattening (`hololock flatten`, `--flatten`)**: Upgrades extrinsic `(arc_theta, arc_z)` grids to flip-free, near-isometric parameterizations with C++20 barycentric UV rasterization (`hololock_core.rasterize_uv_mesh`), vectorized 4-connected pinch splitting, cached `V×V` sparse-LU ARAP, and exact quadratic-root flip-free SLIM line search.
+  - `PHerc1447` top stitched sheet (`1.09 cm²`, `w+28`): **`Iso10 49.60% → 99.98%`**, median shear **`50.96° → 0.41°`** (`p90 78.3° → 1.03°`), Symmetric Dirichlet **`12.295 → 4.0010`**, conformal **`3.046 → 1.0119`**, **`0` flips**, **`0.00%` bleed**, normal deviation **`0.087 vx (0.75 µm)`** in **`0.92s`**.
+  - `PHerc0841 w00` fiber sheet (`16.4 mm²`): **`Iso10 60.40% → 99.63%`**, median shear **`24.04° → 0.71°`** (`p90 50.6° → 2.19°`), Symmetric Dirichlet **`5.179 → 4.0052`**, conformal **`1.591 → 1.0205`**, **`0` flips**, **`0.00%` bleed** in **`0.24s`**.
+- **Native end-to-end `Reader-V3` directly on HoloLock's own UV grids (zero reference-mesh projection)**:
+  - `PHerc1447 w058` (`sheet 009`, `1.0 vx`): extrinsic → LSCM+ARAP+SLIM lifts **`r: 0.294 → 0.583` (`2.0×`)**, **`CNR: 1.23 → 2.73` (`2.22×`)**, **`AUC: 0.710 → 0.904`** (`fwd_auc 0.752 → 0.912`), **`Dice: 0.348 → 0.479`**, `fwd_fg_minus_bg 0.052 → 0.249` (`4.83×`), `rev drop 98.8%`, `0.00%` bleed.
+  - `PHerc0841 w00` vs independent `2.403 µm` answer key: **`Iso10 98.37% → 99.98%`**, shear **`1.12° → 0.43°`**, **`CNR: 5.96 → 12.45` (`2.09×`)**, false ink background **`4.57% → 0.02%`**, `r=0.836`, `AUC=0.989` (`fwd_auc 0.993`), `rev drop 90.2%`, `0.00%` bleed.
+- **Radial-coupled multi-block global winding solve & 3D normal-ray seam audit**: Couples `8,489` intra-block radial `k = ±1` wrap-adjacency edges directly into the global Hodge + holonomy-lock + L1 winding solve alongside normal-offset seam matching (`dn ≤ 2.4 vx`) and radial-order monotonicity guards, eliminating collapsed multi-wrap winding clusters (`PHerc1447 1024×1024×1,536`, `16` blocks, `28` seams):
+  - **`0 / 28` duplicate windings at `y=512, z=13520`** (`100%` strictly monotone `+54 → +18`, high-contrast alternating cyclic palette).
+  - 3D outward normal-ray audit: duplicate adjacent winding rate dropped **`110×` (`46.73% → 0.43%`, `7,181/15,366 → 65/15,247`)**, monotone outward rate jumped **`50.22% → 99.50%` (`15,171/15,247`)**, **`0 / 126` Z-band radial swaps** (vs `1` in `0.5.0`).
+  - **`50.12 cm²`** (`45` full-height sheets, `1.09 cm²` largest), **`18,482,030` consistent edges (`0.000%` holonomy)**, **`dupW=0.006%`**, **`Iso10=98.29%`**, `edge_stretch_med=0.0040`, **`0` flips**, **`0.00%` bleed**, **`80/80` valid `tifxyz`**, **`1,247,576` SHA-256 verified `villa` `spiral-fitting` rays (`2.47×` `0.5.0`)**.
+- **Multi-block `hololock unwrap --mode wsm` on real tiled `scrollprize/winding_surface_model_v3`**: Extends zero-holonomy multi-slab + XY-tiled unwrapping to WSM v3 phase-field bundles (`PHerc0841 w00`, `616×388×592`, `6` blocks, `3` Z-slabs × `2` X-tiles): **`48` active wraps**, **`8.10 cm²`** (`7` full-height), **`dup adj = 1/8,232 (0.01%)`**, **`99.98%` monotone outward**, **`0 / 79` Z-band swaps**, **`0.000%` holonomy**, **`0.00%` bleed**, **`Iso10=97.27%`**, median shear **`2.35°`**, **`0` flips**, **`40/40` valid `tifxyz`**, **`250,592` SHA-256 verified `villa` `spiral-fitting` rays** in `184s`.
+- **Distortion-gated pipeline & 4-scroll GT check**: `hololock trace` applies intrinsic flattening adaptively (`shear > 4.0°`, `Iso10 < 92%`, or `SymDir > 4.10`), preserving `sJump=0.889%`, `dupW=0.014%`, `bleed=0.00%`, `R@4=85.87%`, `R@2=69.12%`, `0` flips, while lifting mean `Iso10` **`97.90% → 98.38%`** and cutting median shear **`1.43° → 1.24°`**.
 
 ### Highlights in `0.5.0`
 - **One-command `hololock unwrap` CLI (`62.12 cm²`, `16` blocks, `0.000%` holonomy)**: Scales multi-slab + XY-tiled zero-holonomy unwrapping across `PHerc1447 w058` (`1024×1024×1,536`, `8.85×8.85×13.27 mm`, `16` blocks, `28` seams) to **`62.12 cm²`** total area (`52` full-height sheets, **`9` sheets `≥ 1.0 cm²`**, largest **`1.234 cm²`**), `99.51%` seam consistency (`601 → 0` bad quads), **`17,732,771` consistent edges (`0.000%` holonomy)**, `0.00%` bleed, **`80/80` valid `tifxyz`**, **`504,523` `villa` `spiral-fitting` rays** (`6/6` SHA-256 verified), and **`100.0%` `w058` purity** (`98.1%` depth-reversal contrast drop). Also unwraps `10.78 cm²` on `PHerc0841 w00` (`0.000%` holonomy, `0.00%` bleed, `40/40` `tifxyz`).
@@ -60,6 +74,22 @@ The NPZ must contain aligned uint8 `ct` and `m7` arrays in ZYX order. The JSON s
 hololock trace --input-npz data/cache/PHerc0800.npz \
   --meta-json data/cache/PHerc0800_meta.json --out-dir outputs/run_pherc0800
 hololock validate-tifxyz outputs/run_pherc0800/tifxyz
+```
+
+For multi-slab, XY-tiled zero-holonomy unwrapping on dense WSM v3 phase-field bundles with LSCM+ARAP+SLIM flattening, 3D normal-ray wrap audit, and `villa` `spiral-fitting` export:
+
+```bash
+hololock unwrap --mode wsm --wsm-npz path/to/wsm_tiled.npz \
+  --meta-json path/to/wsm_tiled_meta.json --slab-z 320 --overlap-z 96 \
+  --tile-xy 384 --overlap-xy 96 --flatten lscm_slim --export-spiral \
+  --render-fibers --out-dir outputs/wsm_unwrap
+```
+
+And to flatten any existing VC3D `tifxyz` directory intrinsically:
+
+```bash
+hololock flatten --tifxyz-dir outputs/run_pherc0800/tifxyz \
+  --out-dir outputs/run_pherc0800_flat --slim-iters 8
 ```
 
 The CLI defaults to `--mesh-step 2.5`. Use `--mesh-step 3` for the previous spacing or `--min-chart-support 0` to disable the planarity floor (default 8). The CLI writes a timing report and up to 40 of the largest grids. Each directory contains `x.tif`, `y.tif`, `z.tif`, `winding.tif` and `meta.json`. The Python API `hololock.pipeline.run_hololock` returns all grids and the winding graph.
