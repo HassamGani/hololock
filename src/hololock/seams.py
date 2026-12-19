@@ -149,7 +149,7 @@ def precision_partition(surfels, chart, u, v, strength, minimum, seed_size):
     axes = np.zeros((len(mean_risk), 3))
     np.add.at(axes, chart + 1, n)
     coherence = np.linalg.norm(axes, axis=1) / np.maximum(1, np.bincount(chart + 1))
-    high = (chart >= 0) & (mean_risk[chart + 1] > .09) & (coherence[chart + 1] < .98)
+    high = (chart >= 0) & (mean_risk[chart + 1] > .04) & (coherence[chart + 1] < .99)
     local = high[u] & (chart[u] == chart[v])
     out = chart.copy()
     if local.any():
@@ -177,3 +177,39 @@ def precision_partition(surfels, chart, u, v, strength, minimum, seed_size):
     selected = (out[u] >= 0) & (out[u] == out[v])
     labels = hololock_core.components(len(chart), u, v, selected)
     return _compact(np.where(out >= 0, labels, -1), minimum)
+
+
+def continue_charts(surfels, chart, winding, u, v, strength, cut_u, cut_v):
+    orphan = chart < 0
+    fringe = (orphan[u] | orphan[v]) & (winding[u] == winding[v]) & (strength >= .08)
+    a, b = u[fringe], v[fringe]
+    pos, n = surfels["pos"], surfels["normal"]
+    delta = pos[b] - pos[a]
+    offset = abs(_dot(delta, n[a] + n[b])) * .5
+    ok = (_dot(n[a], n[b]) >= .97) & (offset <= np.minimum(1.2, .16 * np.linalg.norm(delta, axis=1)))
+    a, b = a[ok], b[ok]
+    if not np.any(orphan[a] != orphan[b]):
+        return chart
+
+    # Decide once per connected orphan region, before any assignments can seed others.
+    region = hololock_core.components(len(chart), a, b, orphan[a] & orphan[b])
+    boundary = orphan[a] != orphan[b]
+    edge_region = region[np.where(orphan[a], a, b)[boundary]]
+    target = np.maximum(chart[a], chart[b])[boundary]
+    low = np.full(len(chart), len(chart), np.int32)
+    high = np.full(len(chart), -1, np.int32)
+    np.minimum.at(low, edge_region, target)
+    np.maximum.at(high, edge_region, target)
+    unique = low == high
+    proposal = np.where(orphan & unique[region], high[region], chart)
+
+    # Test the entire proposed footprint, including simultaneous attachments.
+    added = orphan & (proposal >= 0)
+    separate = proposal.copy()
+    separate[added] = np.arange(added.sum()) + chart.max() + 1
+    (i, j), _ = hololock_core.seam_pairs(pos, n, separate, winding)
+    i, j = np.r_[i, cut_u], np.r_[j, cut_v]
+    conflict = (proposal[i] >= 0) & (proposal[i] == proposal[j])
+    unique[region[i[conflict]]] = False
+    unique[region[j[conflict]]] = False
+    return np.where(orphan & unique[region], high[region], chart)

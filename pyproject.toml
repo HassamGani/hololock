@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hololock"
-version = "0.2.0"
+version = "0.3.0"
 description = "Holonomy-locked topological winding and coupled multi-sheet surface tracing for Herculaneum scrolls"
 readme = "README.md"
 license = "MIT"
@@ -19,6 +19,7 @@ dependencies = [
 [project.optional-dependencies]
 figures = ["matplotlib>=3.9"]
 test = ["pytest>=8"]
+s3 = ["requests>=2.32", "numcodecs>=0.13"]
 fetch = [
     "pyarrow>=18.0",
     "fsspec[http]>=2024.0",

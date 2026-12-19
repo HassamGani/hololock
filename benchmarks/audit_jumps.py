@@ -24,7 +24,7 @@ def audit(scroll, cache, output_dir):
     matched = np.isfinite(d)
     label[matched] = wraps[::step][nearest[matched]]
 
-    for tag, result in [("b4c006c", original), ("WaveB", current)]:
+    for tag, result in [("b4c006c", original), ("WaveC", current)]:
         sid = result["sheet_id"]
         active = matched & (sid >= 0)
         counts = np.zeros((sid.max() + 1, wraps.max() + 1), int)
@@ -50,7 +50,7 @@ def audit(scroll, cache, output_dir):
         with (output_dir / f"{scroll}_{tag}.csv").open("w", newline="") as f:
             writer = csv.writer(f)
             writer.writerow(["chart", "u", "v", "wrap_u", "wrap_v", "x_u", "y_u", "z_u",
-                             "x_v", "y_v", "z_v", *values, "wave_b_assignment"])
+                             "x_v", "y_v", "z_v", *values, "wave_c_assignment"])
             for i in np.flatnonzero(cross):
                 a, b = u[i], v[i]
                 status = "same" if after[a] == after[b] else "split"
@@ -59,7 +59,7 @@ def audit(scroll, cache, output_dir):
                 outcomes[status] += 1
                 writer.writerow([sid[a], a, b, label[a], label[b], *(pos[a] + lo), *(pos[b] + lo),
                                  *(val[i] for val in values.values()), status])
-        print("Wave B endpoints", dict(outcomes))
+        print("Wave C endpoints", dict(outcomes))
 
 
 if __name__ == "__main__":

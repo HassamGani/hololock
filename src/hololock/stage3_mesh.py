@@ -16,6 +16,7 @@ Given solved jump-free surfel sheets `(pos, normal, fiber_dir, sheet_id, winding
 from __future__ import annotations
 
 import math
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +25,7 @@ from scipy import ndimage
 from scipy.spatial import cKDTree
 
 from . import hololock_core
-from .stage1_crest import query_surfel_frames
+from .stage1_crest import project_fibers
 from .tifxyz_io import write_tifxyz
 
 
@@ -133,6 +134,12 @@ def _parameterize_sheet_to_grid(
         W = min(256, max(2, int(math.ceil((u_max - u_min) / step_vx)) + 1))
         H = min(256, max(2, int(math.ceil((v_max - v_min) / step_vx)) + 1))
 
+    pad = min(8, int(20 / step_vx)) if support is not None else 0
+    W += 2 * pad
+    H += 2 * pad
+    u_min -= pad * step_vx
+    v_min -= pad * step_vx
+
     # Map every target grid coordinate (r, c) using local Gaussian kernel regression (Shepard) over surfels
     uv_pts = np.stack([u_phys, v_phys], axis=1)
     uv_tree = cKDTree(uv_pts)
@@ -186,12 +193,16 @@ def _parameterize_sheet_to_grid(
     valid = valid_flat.reshape(H, W)
 
     if support is not None:
-        extra = valid & (dists[:, 0].reshape(H, W) > max_dist_direct)
+        interior = np.ones_like(valid)
+        if pad:
+            interior[:] = False
+            interior[pad:-pad, pad:-pad] = True
+        extra = valid & (~interior | (dists[:, 0].reshape(H, W) > max_dist_direct))
         if extra.any():
             q, nv = xyz[extra], nrm[extra]
-            ridge = hololock_core.sample_rays(support["ct_smooth"], q, nv, [[-3, 0, 3]])
+            ridge = hololock_core.sample_rays(support["ct_smooth"], q, nv, [[-3, -1, 0, 1, 3]])
             mask = hololock_core.sample_rays(support["prob"], q, nv, [[-1, 0, 1]])
-            good = (mask.max(1) > .18) & (ridge[:, 1] > .5 * (ridge[:, 0] + ridge[:, 2]))
+            good = (mask.max(1) > .18) & (ridge[:, 1:4].max(1) > .5 * (ridge[:, 0] + ridge[:, 4]))
             valid[extra] = good
             valid = ndimage.binary_propagation(valid & ~extra, mask=valid)
         bounds = np.array(support["prob"].shape[::-1]) - 1
@@ -260,25 +271,40 @@ def _build_inter_sheet_barrier_pairs(grids, points, normals, offsets, max_search
     for i, grid in enumerate(grids):
         groups.setdefault(grid["winding"], []).append(i)
     trees = [cKDTree(pts) for pts in points]
-    left, right = [], []
-    for a, g in enumerate(grids):
+
+    def contacts(a):
+        g = grids[a]
+        left, right = [], []
         for b in groups.get(g["winding"] + 1, []):
             if (np.any(trees[a].mins - trees[b].maxes > max_search_vx)
                     or np.any(trees[b].mins - trees[a].maxes > max_search_vx)):
                 continue
-            d, nn = trees[b].query(points[a], k=1, distance_upper_bound=max_search_vx)
-            ia = np.flatnonzero(np.isfinite(d))
+            lower = trees[b].mins - max_search_vx
+            upper = trees[b].maxes + max_search_vx
+            candidates = np.flatnonzero(((points[a] >= lower) & (points[a] <= upper)).all(axis=1))
+            if not len(candidates):
+                continue
+            d, nn = trees[b].query(points[a][candidates], k=1, distance_upper_bound=max_search_vx)
+            hit = np.isfinite(d)
+            ia = candidates[hit]
             if not len(ia):
                 continue
-            ib = nn[ia]
+            ib = nn[hit]
             diff = points[b][ib] - points[a][ia]
             proj = np.sum(diff * normals[a][ia], axis=1)
-            perp = np.sqrt(np.maximum(0.0, d[ia] ** 2 - proj**2))
+            perp = np.sqrt(np.maximum(0.0, d[hit] ** 2 - proj**2))
             ncos = np.sum(normals[a][ia] * normals[b][ib], axis=1)
             ok = (proj > -2.0) & (proj < max_search_vx) & (perp <= g["step_vx"] * 1.6) & (ncos >= 0.72)
             if ok.any():
                 left.append((ia[ok] + offsets[a]).astype(np.int32))
                 right.append((ib[ok] + offsets[b]).astype(np.int32))
+        return left, right
+
+    left, right = [], []
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for first, second in pool.map(contacts, range(len(grids))):
+            left.extend(first)
+            right.extend(second)
     if not left:
         return np.empty(0, np.int32), np.empty(0, np.int32)
     return np.concatenate(left), np.concatenate(right)
@@ -385,13 +411,18 @@ def optimize_coupled_sheets(
     conf = np.where(obs, np.clip(peak_val, 0.05, 1.0), 0.05).astype(np.float32)
     ea = np.concatenate(edges_a)
     eb = np.concatenate(edges_b)
-    _, fdir, fcoh, _, _ = query_surfel_frames(pts, features)
-    ed = pts[eb] - pts[ea]
-    ed /= np.linalg.norm(ed, axis=1, keepdims=True) + 1e-6
-    favg = 0.5 * (fdir[ea] + fdir[eb])
-    favg /= np.linalg.norm(favg, axis=1, keepdims=True) + 1e-6
-    align = np.abs(np.sum(ed * favg, axis=1))
-    w_sm = 0.65 + 1.15 * np.sqrt(fcoh[ea] * fcoh[eb]) * align
+    if "wsm" in features:
+        w_sm = np.full(len(ea), .65, np.float32)
+    else:
+        # Use the interpolated mesh tangent plane for the dense fiber projection.
+        ix, iy, iz = np.clip(np.rint(pts).astype(np.int32), 0, np.array(prob.shape[::-1]) - 1).T
+        fdir, fcoh = project_fibers(features, nv, iz, iy, ix)
+        ed = pts[eb] - pts[ea]
+        ed /= np.linalg.norm(ed, axis=1, keepdims=True) + 1e-6
+        favg = 0.5 * (fdir[ea] + fdir[eb])
+        favg /= np.linalg.norm(favg, axis=1, keepdims=True) + 1e-6
+        align = np.abs(np.sum(ed * favg, axis=1))
+        w_sm = 0.65 + 1.15 * np.sqrt(fcoh[ea] * fcoh[eb]) * align
     relaxed, violations = hololock_core.optimize_mesh(
         pts, nv, t_peak, conf,
         ea, eb, w_sm, bar_a, bar_b, node_offsets, edge_offsets, prob.shape, step_vx, d_min_vx, opt_iters,

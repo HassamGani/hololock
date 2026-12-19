@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <barrier>
 #include <cmath>
 #include <cstdint>
 #include <stdexcept>
@@ -117,32 +118,66 @@ inline py::tuple optimize(
         const float data_scale = 2.0f / std::max(1, count);
         const float edge_scale = 1.0f / std::max(1, edges);
         const float bar_scale = 36.0f / std::max(1, barriers);
-        for (int iter = 1; iter <= iterations; ++iter) {
-            for (int i = 0; i < count; ++i) {
-                const float diff = delta[i] - t[i];
-                g[i] = data_scale * c[i] * diff / std::sqrt(diff * diff + 0.25f);
-                cur[i] = p[i] + n[i] * delta[i];
-            }
-            for (int j = 0; j < edges; ++j) {
-                const int l = a[j], r = b[j];
-                const Point d = cur[r] - cur[l];
-                const float len = d.length();
-                const float iso = len > 0 ? 0.5f * (len - rest[j]) / len : 0.f;
-                const float smooth = 2.4f * w[j] * (delta[r] - delta[l]);
-                g[l] -= edge_scale * (smooth + iso * d.dot(n[l]));
-                g[r] += edge_scale * (smooth + iso * d.dot(n[r]));
-            }
-            for (int j = 0; j < barriers; ++j) {
-                const int l = u[j], r = v[j];
-                const float gap = d_min - (cur[r] - cur[l]).dot(n[l]);
-                if (gap > 0) {
-                    g[l] += bar_scale * gap * n[l].dot(n[l]);
-                    g[r] -= bar_scale * gap * n[l].dot(n[r]);
+        // Whole sheets have disjoint edges. Both owners read a cross-sheet contact
+        // in its original order, but each writes only its own endpoint's gradient.
+        const int lanes = count < 8192 ? 1 : std::min(4, sheets);
+        std::array<int,5> split{};
+        split[lanes] = sheets;
+        for (int k = 1; k < lanes; ++k) {
+            const int target_node = int(int64_t(count) * k / lanes);
+            split[k] = std::lower_bound(offsets.begin(), offsets.end(), target_node) - offsets.begin();
+        }
+        std::array<std::vector<int>,4> contacts;
+        for (int k = 0; k < lanes; ++k) {
+            const int lo = offsets[split[k]], hi = offsets[split[k+1]];
+            for (int j = 0; j < barriers; ++j)
+                if ((lo <= u[j] && u[j] < hi) || (lo <= v[j] && v[j] < hi))
+                    contacts[k].push_back(j);
+        }
+        std::barrier<> phase(lanes);
+        auto solve = [&](int k) {
+            const int lo = offsets[split[k]], hi = offsets[split[k+1]];
+            const int start = edge_offsets[split[k]], end = edge_offsets[split[k+1]];
+            for (int iter = 1; iter <= iterations; ++iter) {
+                for (int i = lo; i < hi; ++i) {
+                    const float diff = delta[i] - t[i];
+                    g[i] = data_scale * c[i] * diff / std::sqrt(diff * diff + 0.25f);
+                    cur[i] = p[i] + n[i] * delta[i];
                 }
+                for (int j = start; j < end; ++j) {
+                    const int l = a[j], r = b[j];
+                    const Point d = cur[r] - cur[l];
+                    const float len = d.length();
+                    const float iso = len > 0 ? 0.5f * (len - rest[j]) / len : 0.f;
+                    const float smooth = 2.4f * w[j] * (delta[r] - delta[l]);
+                    g[l] -= edge_scale * (smooth + iso * d.dot(n[l]));
+                    g[r] += edge_scale * (smooth + iso * d.dot(n[r]));
+                }
+                if (lanes > 1 && barriers) phase.arrive_and_wait();
+                for (int j : contacts[k]) {
+                    const int l = u[j], r = v[j];
+                    const float gap = d_min - (cur[r] - cur[l]).dot(n[l]);
+                    if (gap > 0) {
+                        if (lo <= l && l < hi) g[l] += bar_scale * gap * n[l].dot(n[l]);
+                        if (lo <= r && r < hi) g[r] -= bar_scale * gap * n[l].dot(n[r]);
+                    }
+                }
+                const Step update(iter, 0.18f);
+                for (int i = lo; i < hi; ++i)
+                    delta[i] = std::clamp(delta[i] - adam[i].update(g[i], update.lr, update.epsilon), -3.f, 3.f);
+                if (lanes > 1 && barriers) phase.arrive_and_wait();
             }
-            const Step update(iter, 0.18f);
-            for (int i = 0; i < count; ++i)
-                delta[i] = std::clamp(delta[i] - adam[i].update(g[i], update.lr, update.epsilon), -3.f, 3.f);
+        };
+        {
+            std::vector<std::jthread> workers;
+            workers.reserve(lanes-1);
+            try {
+                for (int k = 1; k < lanes; ++k) workers.emplace_back(solve, k);
+            } catch (...) {
+                for (int k = int(workers.size()); k < lanes; ++k) phase.arrive_and_drop();
+                throw;
+            }
+            solve(0);
         }
         for (int i = 0; i < count; ++i) cur[i] = p[i] + n[i] * delta[i];
         for (int j = 0; j < barriers; ++j)

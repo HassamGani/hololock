@@ -1,0 +1,158 @@
+[
+  {
+    "version": "54ddc82",
+    "scroll": "PHerc0125",
+    "active": 50068,
+    "grids": 65,
+    "runtime_s": 10.061869249911979,
+    "stage_s": [
+      4.298,
+      1.678,
+      3.267,
+      0.54
+    ]
+  },
+  {
+    "version": "Wave C",
+    "scroll": "PHerc0125",
+    "active": 54605,
+    "grids": 230,
+    "runtime_s": 9.499789458001032,
+    "stage_s": [
+      4.21,
+      1.761,
+      2.583,
+      0.754
+    ]
+  },
+  {
+    "version": "Wave C",
+    "scroll": "PHerc0800",
+    "active": 44990,
+    "grids": 359,
+    "runtime_s": 9.692869874997996,
+    "stage_s": [
+      4.245,
+      1.765,
+      2.746,
+      0.771
+    ]
+  },
+  {
+    "version": "54ddc82",
+    "scroll": "PHerc0800",
+    "active": 35483,
+    "grids": 57,
+    "runtime_s": 7.831424957956187,
+    "stage_s": [
+      3.701,
+      1.712,
+      1.912,
+      0.327
+    ]
+  },
+  {
+    "version": "54ddc82",
+    "scroll": "PHerc1203",
+    "active": 50164,
+    "grids": 40,
+    "runtime_s": 7.818324499996379,
+    "stage_s": [
+      3.814,
+      0.808,
+      2.528,
+      0.44
+    ]
+  },
+  {
+    "version": "Wave C",
+    "scroll": "PHerc1203",
+    "active": 51207,
+    "grids": 62,
+    "runtime_s": 6.743086040951312,
+    "stage_s": [
+      3.913,
+      0.866,
+      1.288,
+      0.439
+    ]
+  },
+  {
+    "version": "Wave C",
+    "scroll": "PHerc0358",
+    "active": 59793,
+    "grids": 95,
+    "runtime_s": 7.832762375008315,
+    "stage_s": [
+      4.03,
+      1.134,
+      1.864,
+      0.6
+    ]
+  },
+  {
+    "version": "54ddc82",
+    "scroll": "PHerc0358",
+    "active": 58051,
+    "grids": 56,
+    "runtime_s": 8.87473849998787,
+    "stage_s": [
+      4.243,
+      1.116,
+      2.67,
+      0.583
+    ]
+  },
+  {
+    "version": "54ddc82",
+    "scroll": "PHerc0813",
+    "active": 59246,
+    "grids": 55,
+    "runtime_s": 9.412828666041605,
+    "stage_s": [
+      4.216,
+      1.625,
+      2.923,
+      0.649
+    ]
+  },
+  {
+    "version": "Wave C",
+    "scroll": "PHerc0813",
+    "active": 61878,
+    "grids": 109,
+    "runtime_s": 8.476631790981628,
+    "stage_s": [
+      4.335,
+      1.624,
+      1.91,
+      0.608
+    ]
+  },
+  {
+    "version": "Wave C",
+    "scroll": "PHerc0826",
+    "active": 55628,
+    "grids": 117,
+    "runtime_s": 7.393684750073589,
+    "stage_s": [
+      3.34,
+      1.607,
+      1.81,
+      0.637
+    ]
+  },
+  {
+    "version": "54ddc82",
+    "scroll": "PHerc0826",
+    "active": 51777,
+    "grids": 45,
+    "runtime_s": 9.204557874938473,
+    "stage_s": [
+      4.075,
+      1.64,
+      2.878,
+      0.612
+    ]
+  }
+]

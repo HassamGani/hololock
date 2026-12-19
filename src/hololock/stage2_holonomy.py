@@ -24,7 +24,7 @@ import scipy.sparse.linalg as spla
 from scipy.spatial import cKDTree
 
 from . import hololock_core
-from .seams import _compact, grow, link_strength, precision_partition, stitch_charts
+from .seams import _compact, continue_charts, link_strength, precision_partition, stitch_charts
 
 
 def build_surfel_graph(
@@ -155,7 +155,7 @@ def solve_hololock_stage2(
     features=None,
     use_precision_cuts=True,
     use_stitching=True,
-    min_chart_support=144,
+    min_chart_support=8,
 ) -> dict[str, Any]:
     """Run Stage 2 holonomy-locked winding solve and extract jump-free sheet IDs."""
     n = len(surfels["pos"])
@@ -302,31 +302,41 @@ def solve_hololock_stage2(
         if features is not None:
             original = sheet_id
             u, v = c_eu[keep], c_ev[keep]
+            uncut_u, uncut_v = u, v
             interior = (original[u] >= 0) & (original[u] == original[v])
             strength = link_strength(surfels, u, v, c_ew[keep])
+            uncut_strength = strength
             if use_precision_cuts:
                 strong = interior & (strength >= .15)
                 parts = hololock_core.components(n, u, v, strong)
                 sheet_id = _compact(np.where(sheet_id >= 0, parts, -1), min(6, min_sheet_surfels))
             diag["before_stitch"] = int(sheet_id.max(initial=-1)) + 1
+            blocked = (ekind == 0) & ~curl_ok
+            cut = (sub_ekind == 0) & ~merge_mask
+            cut_u = np.r_[eu[blocked], sub_eu[cut]]
+            cut_v = np.r_[ev[blocked], sub_ev[cut]]
             if use_stitching:
-                blocked = (ekind == 0) & ~curl_ok
-                cut = (sub_ekind == 0) & ~merge_mask
                 sheet_id, (a, b) = stitch_charts(
                     surfels, sheet_id, winding, features["prob"], features["ct_smooth"],
-                    np.r_[eu[blocked], sub_eu[cut]], np.r_[ev[blocked], sub_ev[cut]])
+                    cut_u, cut_v)
                 diag["seam_merges"] = len(a) // 2
-                joined = np.unique(original[np.r_[a, b]])
-                interior &= ~np.isin(original[u], joined)
                 u, v = np.r_[u, a], np.r_[v, b]
-                interior = np.r_[interior, np.zeros(len(a), bool)]
                 strength = np.r_[strength, link_strength(surfels, a, b, .3)]
                 c_eu, c_ev = np.r_[c_eu, a], np.r_[c_ev, b]
                 c_ek = np.r_[c_ek, np.zeros(len(a), c_ek.dtype)]
                 c_ekind = np.r_[c_ekind, np.zeros(len(a), c_ekind.dtype)]
             sheet_id = _compact(sheet_id, min_sheet_surfels)
             if use_precision_cuts:
-                sheet_id = precision_partition(surfels, sheet_id, u, v, strength, min_sheet_surfels, 64)
+                sheet_id = precision_partition(surfels, sheet_id, u, v, strength, min_sheet_surfels, 32)
+                before = int((sheet_id >= 0).sum())
+                # Keep connected remnants of the original uncut chart separate from
+                # the precision cores. They need independent support to form a grid.
+                orphan = (sheet_id < 0) & (original >= 0)
+                remnants = interior & orphan[uncut_u] & orphan[uncut_v]
+                labels = hololock_core.components(n, uncut_u, uncut_v, remnants)
+                islands = _compact(np.where(orphan, labels, -1), min_sheet_surfels)
+                sheet_id = np.where(islands >= 0, islands + sheet_id.max() + 1, sheet_id)
+                diag["independent_surfels"] = int((sheet_id >= 0).sum()) - before
             diag["before_support"] = int(len(np.unique(sheet_id[sheet_id >= 0])))
             support = min(min_chart_support, n // 256)
             diag["support_floor"] = support
@@ -334,11 +344,9 @@ def solve_hololock_stage2(
             diag["support_excluded"] = int(((sheet_id >= 0) & (mass[sheet_id + 1] < support)).sum())
             sheet_id = _compact(np.where(mass[sheet_id + 1] >= support, sheet_id, -1), min_sheet_surfels)
             if use_precision_cuts:
-                # Recover supported fringe points inside the original collision-free
-                # chart only. Stitched charts must retain their audited footprint.
                 before = int((sheet_id >= 0).sum())
-                fringe = interior & ((sheet_id[u] < 0) | (sheet_id[v] < 0))
-                sheet_id = grow(sheet_id, u[fringe], v[fringe], strength[fringe])
+                sheet_id = continue_charts(surfels, sheet_id, winding, uncut_u, uncut_v,
+                                           uncut_strength, cut_u, cut_v)
                 diag["fringe_recovered"] = int((sheet_id >= 0).sum()) - before
             retained = (c_ekind != 0) | ((sheet_id[c_eu] >= 0) & (sheet_id[c_eu] == sheet_id[c_ev]))
             retained[:len(keep)] &= keep | (c_ekind[:len(keep)] != 0)

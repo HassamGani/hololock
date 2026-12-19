@@ -15,60 +15,52 @@ The four development crops contain 110 ATLAS-15k patches, 1,214,903 nodes and 91
 
 ## 2. Four-scroll means
 
-The [56 current measurements](benchmarks/results.json) use the original [evaluator](src/eval/metrics.py) and [baselines](baselines/). The two historical rows come from the corresponding commits’ `benchmarks/results.json`. Each metric is an unweighted mean over crops. The baselines and both historical runs use a 3-voxel mesh. Wave B defaults to 2.5 voxels. The 3-voxel control isolates the effect of sampling density.
+The [56 new measurements](benchmarks/results.json) cover the full pipeline, both baselines and eleven ablations. The [evaluator](src/eval/metrics.py) and [baseline implementations](baselines/) are unchanged since 5249bef. All eight new baseline rows reproduce the previous non-timing scores exactly. The three historical HoloLock rows use the JSON archived in the named commits. Means weight each crop equally. The first two HoloLock versions and the baselines used 3-voxel grids. Wave B (54ddc82) and Wave C use 2.5 voxels.
 
 | Method | Pieces | Active | Median vx | R@2 | R@4 | sJump | Grid jump | dupW | Holonomy | JF cm² | Max JF cm² | Iso10 | Fiber | Bleed | Seconds |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| A · GrowPatch | 42.75 | 97,198 | 6.221 | 15.54% | 37.47% | 54.68% | 29.25% | 72.447% | 0.000% | 0.3008 | 0.0436 | 10.94% | 0.2939 | 0.60% | 2.007 |
-| B · HerculeX-style | 53.50 | 61,589 | 6.164 | 19.81% | 42.37% | 44.59% | 20.27% | 62.468% | 0.074% | 0.3290 | 0.0452 | 16.61% | 0.3151 | 1.17% | 1.880 |
-| 5249bef | 81.75 | 54,187 | 2.076 | 51.74% | 78.99% | 4.12% | 3.76% | 12.350% | 0.000% | 0.8962 | 0.0763 | 84.28% | 0.3650 | 0.00% | 31.253 |
-| b4c006c | 135.25 | 53,232 | 1.776 | 62.68% | 84.54% | 2.13% | 2.41% | 0.060% | 0.000% | 1.0093 | 0.0684 | 92.96% | 0.3671 | 0.00% | 6.532 |
-| **Wave B** | 54.50 | 48,442 | 1.722 | 65.36% | 80.74% | 1.00% | 1.30% | 0.024% | 0.000% | 0.9567 | 0.0680 | 97.75% | 0.3863 | 0.00% | 5.559 |
-| Wave B at 3 vx | 54.50 | 48,442 | 1.895 | 61.75% | 80.45% | 1.00% | 1.31% | 0.024% | 0.000% | 0.9491 | 0.0676 | 98.03% | 0.3762 | 0.00% | 5.397 |
+| A · GrowPatch | 42.75 | 97,198 | 6.221 | 15.54% | 37.47% | 54.684% | 29.25% | 72.447% | 0.000% | 0.3008 | 0.0436 | 10.94% | 0.2939 | 0.60% | 2.555 |
+| B · HerculeX-style | 53.50 | 61,589 | 6.164 | 19.81% | 42.37% | 44.591% | 20.27% | 62.468% | 0.074% | 0.3290 | 0.0452 | 16.61% | 0.3151 | 1.17% | 2.170 |
+| 5249bef | 81.75 | 54,187 | 2.076 | 51.74% | 78.99% | 4.123% | 3.76% | 12.350% | 0.000% | 0.8962 | 0.0763 | 84.28% | 0.3650 | 0.00% | 31.253 |
+| b4c006c | 135.25 | 53,232 | 1.776 | 62.68% | 84.54% | 2.130% | 2.41% | 0.060% | 0.000% | 1.0093 | 0.0684 | 92.96% | 0.3671 | 0.00% | 6.532 |
+| 54ddc82 | 54.50 | 48,442 | 1.722 | 65.36% | 80.74% | 0.998% | 1.30% | 0.024% | 0.000% | 0.9567 | 0.0680 | 97.75% | 0.3863 | 0.00% | 5.559 |
+| Wave C | 186.50 | 52,649 | 1.528 | 68.82% | 85.65% | 0.908% | 1.62% | 0.023% | 0.000% | 1.0508 | 0.0683 | 98.03% | 0.3838 | 0.00% | 7.462 |
 
-Pieces count grids with valid quads. Active counts assigned surfels. Distance and recall use the nearest grid vertex to each sampled GT point. sJump counts minority GT wrap matches among assigned surfels within 4 voxels, with sheets below eight matches contributing only to the denominator. Grid jump uses mesh vertices. dupW tests same-sheet contacts along the normal. JF sums the areas of sheets with at least 90% matched purity. Max JF is the largest such sheet in each crop. Iso10 measures grid edges within 10% of nominal spacing. Bleed measures geometric slab overrun.
+**Coverage and fragmentation.** PHerc0800 R@4 went from 71.61% at b4c006c to 59.69% at 54ddc82 and 73.94% in Wave C. Assigned surfels on that crop rose from 35,483 to 44,990. Across the four crops the median distance from GT to the nearest assigned surfel averaged 3.440 voxels, compared with 3.680 in Wave B. The mean number of pieces grew from 54.50 to 186.50. Average largest jump-free area changed from 0.0680 to 0.0683 cm². The smaller fragments matter when choosing a mesh to continue manually.
 
-Every one of the 956,965 retained links in the full runs satisfied the integer winding difference. The runner also checked each full mesh mask for four-neighbor connectivity. Baseline A has no ray links, so its zero holonomy is automatic.
+**Reading the scores.** Pieces count grids with valid quads. Active counts assigned surfels. Distance and recall use nearest grid vertices. sJump counts minority wrap matches within four voxels on each chart. Charts below eight matches contribute only to the denominator. Grid jump uses grid vertices. dupW measures radial contacts within a chart. JF sums the quad areas of charts with at least eight matches and at least 90% matched purity. This sum can include overlapping chart margins. Max JF is the largest qualifying chart. Iso10 measures edges within 10% of target length. Bleed measures geometric slab overrun.
 
-## 3. What changed
+The runner checked all 1,005,920 retained winding differences on the four full runs and tested every full mesh mask for four-neighbor connectivity. Baseline A has no ray links and therefore reports zero holonomy automatically.
 
-**Jump reduction and coverage.** Disabling the precision cuts raises sJump from 1.00% to 2.15%. Against `b4c006c`, the full pipeline lost 0.0526 cm² of mean jump-free area and 3.80 percentage points of R@4. PHerc0800 accounts for most of the R@4 loss, dropping from 71.61% to 59.69%. Its R@2 also fell from 45.95% to 42.50%. At matched 3-voxel spacing, average R@2 dropped from 62.68% to 61.75%. Denser sampling accounts for the improvement to 65.36%. The mean crop median distance from GT to the nearest assigned surfel, which is independent of mesh spacing, rose from 3.419 to 3.680 voxels.
+## 3. Chart continuation
 
-**Fragmentation.** The solver accepted 24 seam pairs across four crops. Turning stitching off changed the final mean from 54.50 to 54.75 pieces and left Max JF unchanged to four decimal places. Most of the reduction came from discarding fragments. Removing the planarity floor retained 104.50 pieces, with 0.94% sJump, 66.76% R@2 and 0.9886 cm² of jump-free area. Use `--min-chart-support 0` for this higher-coverage setting.
+The solver splits weak links and tests candidate seams against the CT ridge, fiber directions, winding, prior cuts and layer collisions. A chart with mean junction risk above 0.04 and normal coherence below 0.99 now seeds local 32-surfel cores. The development crops informed these thresholds. No scroll identity or GT labels enter tracing.
 
-### Where the residual jumps occurred
+1. Keep connected remnants of the original uncut graph as independent charts if they contain at least 16 surfels. Apply the planarity floor to every chart. Its default is now 8, half of the minimum chart size, capped at floor(N/256). Wave B used 144.
+2. Group the remaining orphans using original uncut sheet links with equal integer winding, strength ≥ 0.08, normal cosine ≥ 0.97 and midpoint plane offset ≤ min(1.2 voxels, 16% of link length). Accept a group only when every eligible boundary link leads to the same chart. Test the proposed assignments together against previously cut pairs and layer collisions within 28 voxels. Reject conflicting groups together. Accepted groups cannot seed another round of assignments.
+3. Extend the UV search by up to eight grid cells, bounded by 20 voxels. New margins require a connected path from the original footprint. Each candidate needs surface evidence above 0.18 and a CT peak within one voxel that exceeds the mean of the two shoulders at ±3 voxels. The existing hole fill, crop clipping and elastic optimization follow. These local tests do not certify global mesh non-intersection.
 
-Run `python benchmarks/audit_jumps.py --output-dir /tmp/hololock-jumps` to replay the original partition and compare it with Wave B on the same graph. The CSVs identify individual links by surfel index, global XYZ, chart and evaluator wrap. A crossing link has two matched endpoints in the same chart with different nearest GT wraps. The sJump numerator instead counts minority matches across each chart. A region can contribute many minority matches even if no link directly crosses a label boundary.
+| Scroll | Original charts | Seam pairs | Independent remnant surfels | Below floor | Reattached surfels | Final pieces |
+|---|---:|---:|---:|---:|---:|---:|
+| PHerc0125 | 149 | 3 | 1,918 | 0 | 238 | 230 |
+| PHerc0800 | 237 | 16 | 5,400 | 0 | 523 | 359 |
+| PHerc1203 | 61 | 1 | 205 | 0 | 47 | 62 |
+| PHerc0358 | 94 | 4 | 372 | 0 | 79 | 95 |
 
-Replaying `b4c006c` yielded 834 minority matches out of 19,956 on PHerc0125. Chart 0 contributed 387, chart 7 contributed 241 and chart 9 contributed 98. Among same-chart links with both endpoints matched, 214 of 77,142 crossed a GT label boundary. Of those, 207 joined evaluator labels 2 and 12. The median normal cosine across transitions was 0.999 and the median midpoint-plane offset was 0.24 voxels. The largest mixed region included spatially separated annotations with no direct label-crossing edge. This is weak evidence for a physical hairpin. The chart-level score also penalizes smooth continuations between distinct annotation IDs.
+### What happened to the original label crossings?
 
-PHerc0800 had 905 minority matches out of 22,183. Charts 17, 13, 12 and 16 contributed 237, 170, 113 and 102. Only 59 of 75,690 matched links crossed a label boundary. Those links had a median normal cosine of 0.984, midpoint-plane offset of 0.80 voxels and junction risk of 0.088. The corresponding values on other matched links were 0.997, 0.32 and 0.016. The pattern supports extra caution at bent, fused contacts. GT labels enter evaluation only.
+Run `python benchmarks/audit_jumps.py --output-dir /tmp/hololock-jumps` to replay the b4c006c partition and classify each original crossing by its final endpoints. Two endpoints form a crossing if they belong to one original chart and their nearest matched GT labels differ. The table counts endpoint assignments, so a same-chart pair can still have a cut direct edge. Wave B exclusions come from the previous audit at 54ddc82 recorded in Git.
 
-The original crossing links break down as follows. “Excluded” means at least one endpoint lost its assignment. “Split” means both remain assigned to different charts. “Same” refers to the final chart labels even if the graph link was removed.
+| Scroll | Original crossings | Wave B excluded | Wave C same | Wave C split | Wave C excluded | Wave C minority / matched |
+|---|---:|---:|---:|---:|---:|---:|
+| PHerc0125 | 214 | 0 | 201 | 12 | 1 | 345 / 19,829 |
+| PHerc0800 | 59 | 47 | 57 | 1 | 1 | 353 / 21,652 |
+| PHerc1203 | 1 | 0 | 1 | 0 | 0 | 5 / 27,357 |
+| PHerc0358 | 42 | 0 | 42 | 0 | 0 | 68 / 28,134 |
 
-| Scroll | Original crossings | Same | Split | Excluded | Wave B minority / matched |
-|---|---:|---:|---:|---:|---:|
-| PHerc0125 | 214 | 202 | 12 | 0 | 346 / 18,984 |
-| PHerc0800 | 59 | 12 | 0 | 47 | 350 / 18,357 |
-| PHerc1203 | 1 | 1 | 0 | 0 | 5 / 27,097 |
-| PHerc0358 | 42 | 42 | 0 | 0 | 68 / 27,785 |
+Replaying both versions on PHerc0800 showed that 46 of the 47 previously excluded pairs recovered both endpoints in a common chart. Of the 12 pairs already assigned in Wave B, 11 stayed together and one split. The one excluded pair has normal cosine 0.904 and midpoint offset 1.213 voxels. Its direct link fails the attachment gate.
 
-On PHerc0125 the median absolute fiber cosine was 0.975 on crossing links and 0.927 elsewhere. Splitting large mixed charts reduced the minority count while most direct crossings remained. On PHerc0800 the corresponding cosines were 0.874 and 0.944. The drop in direct crossings there came from excluding endpoints. This limits what the sJump improvement establishes about preserving both sides of a contact.
-
-### Chart accounting
-
-| Scroll | Original partition | Strong-link components | Accepted seam pairs | Before support filter | Excluded surfels | Fringe recovered | Final pieces |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| PHerc0125 | 149 | 158 | 3 | 136 | 3951 | 452 | 65 |
-| PHerc0800 | 237 | 314 | 16 | 135 | 4242 | 1049 | 57 |
-| PHerc1203 | 61 | 66 | 1 | 60 | 1031 | 70 | 40 |
-| PHerc0358 | 94 | 97 | 4 | 87 | 1597 | 80 | 56 |
-
-The algorithm first splits weak links using normal curvature, displacement from the local tangent plane, junction risk and fiber disagreement. Each accepted seam requires two spatially separated links across the same winding, a gap of at most 18 voxels, consistent tangent frames, aligned fiber axes and a supported CT ridge. Layer collisions within 28 voxels and prior cut pairs propagate through every union. These are local checks on sampled surfels. They cannot certify the absence of all dense mesh intersections.
-
-High-risk, variable-normal regions grow from coherent cores with bounded graph distance. A broad spread of azimuth triggers a separate chart split to limit distortion around the scroll axis. A chart needs at least 16 surfels and summed planarity of at least min(144, floor(N/256)), where N is the original surfel count. A final pass grows the fringe inside the original unstitched charts. The support filter and loss of uncertain regions account for much of the piece reduction. The seam count measures accepted pairs before the final cuts and filter.
-
-For scale, a flat vertical page spanning the crop diagonal covers about 0.078 cm² at 8.640 µm or 0.091 cm² at 9.362 µm. Larger areas require additional tilt or folding. Max JF remained below 0.15 cm².
+PHerc0800 has 56 retained crossing links. Wave B counted 350 minority matches among 18,357. Wave C adds 3,295 matches and three minority matches. The rate falls as the denominator grows. Grid jump on this crop rose from 2.87% to 4.05%. The benchmark cannot establish that the 57 same-chart crossings follow the correct physical sheet. On PHerc0125, 207 of 214 original crossings connected labels 2 and 12, with median crossing normal cosine 0.999 across the crop.
 
 ## 4. Individual development crops
 
@@ -76,98 +68,119 @@ For scale, a flat vertical page spanning the crop diagonal covers about 0.078 cm
 
 | Method | Pieces | Active | Median vx | R@2 | R@4 | sJump | Grid jump | dupW | Holonomy | JF cm² | Max JF cm² | Iso10 | Fiber | Bleed | Seconds |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| A · GrowPatch | 14 | 101,209 | 7.743 | 2.81% | 17.14% | 80.01% | 58.11% | 98.909% | 0.000% | 0.0003 | 0.0002 | 4.03% | 0.2358 | 0.19% | 1.995 |
-| B · HerculeX-style | 17 | 64,765 | 8.538 | 5.62% | 21.26% | 66.31% | 35.56% | 88.142% | 0.094% | 0.0291 | 0.0291 | 15.60% | 0.2894 | 0.27% | 1.971 |
-| 5249bef | 48 | 56,356 | 2.162 | 45.59% | 75.90% | 4.61% | 4.35% | 23.359% | 0.000% | 0.9644 | 0.0864 | 82.35% | 0.3249 | 0.00% | 36.973 |
-| b4c006c | 149 | 55,236 | 1.873 | 54.77% | 83.39% | 4.18% | 4.30% | 0.080% | 0.000% | 0.9970 | 0.0689 | 92.91% | 0.3216 | 0.00% | 6.678 |
-| **Wave B** | 65 | 50,068 | 1.670 | 59.34% | 81.36% | 1.82% | 2.09% | 0.056% | 0.000% | 0.9399 | 0.0668 | 97.76% | 0.3336 | 0.00% | 7.218 |
+| A · GrowPatch | 14 | 101,209 | 7.743 | 2.81% | 17.14% | 80.008% | 58.11% | 98.909% | 0.000% | 0.0003 | 0.0002 | 4.03% | 0.2358 | 0.19% | 2.746 |
+| B · HerculeX-style | 17 | 64,765 | 8.538 | 5.62% | 21.26% | 66.307% | 35.56% | 88.142% | 0.094% | 0.0291 | 0.0291 | 15.60% | 0.2894 | 0.27% | 2.374 |
+| 5249bef | 48 | 56,356 | 2.162 | 45.59% | 75.90% | 4.605% | 4.35% | 23.359% | 0.000% | 0.9644 | 0.0864 | 82.35% | 0.3249 | 0.00% | 36.973 |
+| b4c006c | 149 | 55,236 | 1.873 | 54.77% | 83.39% | 4.179% | 4.30% | 0.080% | 0.000% | 0.9970 | 0.0689 | 92.91% | 0.3216 | 0.00% | 6.678 |
+| 54ddc82 | 65 | 50,068 | 1.670 | 59.34% | 81.36% | 1.823% | 2.09% | 0.056% | 0.000% | 0.9399 | 0.0668 | 97.76% | 0.3336 | 0.00% | 7.218 |
+| Wave C | 230 | 54,605 | 1.600 | 62.21% | 84.68% | 1.740% | 2.21% | 0.044% | 0.000% | 1.0289 | 0.0673 | 98.39% | 0.3322 | 0.00% | 8.451 |
 
 ### PHerc0800
 
 | Method | Pieces | Active | Median vx | R@2 | R@4 | sJump | Grid jump | dupW | Holonomy | JF cm² | Max JF cm² | Iso10 | Fiber | Bleed | Seconds |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| A · GrowPatch | 85 | 97,952 | 9.375 | 1.90% | 10.73% | 89.08% | 47.90% | 93.556% | 0.000% | 0.0255 | 0.0134 | 8.90% | 0.2396 | 1.98% | 1.801 |
-| B · HerculeX-style | 126 | 55,623 | 8.028 | 4.78% | 19.29% | 68.20% | 37.12% | 80.045% | 0.088% | 0.0446 | 0.0121 | 11.56% | 0.2434 | 4.19% | 1.913 |
-| 5249bef | 177 | 48,663 | 2.683 | 37.49% | 63.87% | 8.74% | 7.93% | 17.532% | 0.000% | 0.6992 | 0.0700 | 80.83% | 0.3499 | 0.00% | 31.489 |
-| b4c006c | 237 | 46,468 | 2.162 | 45.95% | 71.61% | 4.08% | 5.14% | 0.142% | 0.000% | 0.9212 | 0.0583 | 93.61% | 0.3513 | 0.00% | 7.974 |
-| **Wave B** | 57 | 35,483 | 2.588 | 42.50% | 59.69% | 1.91% | 2.87% | 0.028% | 0.000% | 0.8188 | 0.0590 | 97.89% | 0.3918 | 0.00% | 4.790 |
+| A · GrowPatch | 85 | 97,952 | 9.375 | 1.90% | 10.73% | 89.078% | 47.90% | 93.556% | 0.000% | 0.0255 | 0.0134 | 8.90% | 0.2396 | 1.98% | 2.338 |
+| B · HerculeX-style | 126 | 55,623 | 8.028 | 4.78% | 19.29% | 68.198% | 37.12% | 80.045% | 0.088% | 0.0446 | 0.0121 | 11.56% | 0.2434 | 4.19% | 2.038 |
+| 5249bef | 177 | 48,663 | 2.683 | 37.49% | 63.87% | 8.735% | 7.93% | 17.532% | 0.000% | 0.6992 | 0.0700 | 80.83% | 0.3499 | 0.00% | 31.489 |
+| b4c006c | 237 | 46,468 | 2.162 | 45.95% | 71.61% | 4.080% | 5.14% | 0.142% | 0.000% | 0.9212 | 0.0583 | 93.61% | 0.3513 | 0.00% | 7.974 |
+| 54ddc82 | 57 | 35,483 | 2.588 | 42.50% | 59.69% | 1.907% | 2.87% | 0.028% | 0.000% | 0.8188 | 0.0590 | 97.89% | 0.3918 | 0.00% | 4.790 |
+| Wave C | 359 | 44,990 | 1.897 | 52.08% | 73.94% | 1.630% | 4.05% | 0.033% | 0.000% | 1.0512 | 0.0592 | 98.29% | 0.3856 | 0.00% | 9.562 |
 
 ### PHerc1203
 
 | Method | Pieces | Active | Median vx | R@2 | R@4 | sJump | Grid jump | dupW | Holonomy | JF cm² | Max JF cm² | Iso10 | Fiber | Bleed | Seconds |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| A · GrowPatch | 42 | 89,248 | 2.355 | 38.35% | 80.81% | 8.51% | 4.36% | 26.957% | 0.000% | 0.8165 | 0.0900 | 16.64% | 0.3751 | 0.08% | 2.111 |
-| B · HerculeX-style | 44 | 59,494 | 2.034 | 48.64% | 88.96% | 3.32% | 2.45% | 11.772% | 0.019% | 0.8923 | 0.0707 | 21.33% | 0.3942 | 0.07% | 1.671 |
-| 5249bef | 51 | 51,456 | 1.710 | 63.60% | 91.23% | 2.78% | 2.41% | 0.645% | 0.000% | 0.9082 | 0.0678 | 88.31% | 0.4122 | 0.00% | 28.929 |
-| b4c006c | 61 | 51,338 | 1.523 | 75.87% | 93.06% | 0.02% | 0.03% | 0.000% | 0.000% | 1.0411 | 0.0705 | 94.72% | 0.4209 | 0.00% | 5.945 |
-| **Wave B** | 40 | 50,164 | 1.311 | 80.53% | 92.02% | 0.02% | 0.04% | 0.000% | 0.000% | 1.0199 | 0.0701 | 99.05% | 0.4323 | 0.00% | 4.606 |
+| A · GrowPatch | 42 | 89,248 | 2.355 | 38.35% | 80.81% | 8.510% | 4.36% | 26.957% | 0.000% | 0.8165 | 0.0900 | 16.64% | 0.3751 | 0.08% | 3.173 |
+| B · HerculeX-style | 44 | 59,494 | 2.034 | 48.64% | 88.96% | 3.322% | 2.45% | 11.772% | 0.019% | 0.8923 | 0.0707 | 21.33% | 0.3942 | 0.07% | 2.283 |
+| 5249bef | 51 | 51,456 | 1.710 | 63.60% | 91.23% | 2.785% | 2.41% | 0.645% | 0.000% | 0.9082 | 0.0678 | 88.31% | 0.4122 | 0.00% | 28.929 |
+| b4c006c | 61 | 51,338 | 1.523 | 75.87% | 93.06% | 0.018% | 0.03% | 0.000% | 0.000% | 1.0411 | 0.0705 | 94.72% | 0.4209 | 0.00% | 5.945 |
+| 54ddc82 | 40 | 50,164 | 1.311 | 80.53% | 92.02% | 0.018% | 0.04% | 0.000% | 0.000% | 1.0199 | 0.0701 | 99.05% | 0.4323 | 0.00% | 4.606 |
+| Wave C | 62 | 51,207 | 1.308 | 81.21% | 93.11% | 0.018% | 0.04% | 0.000% | 0.000% | 1.0315 | 0.0701 | 99.02% | 0.4314 | 0.00% | 6.089 |
 
 ### PHerc0358
 
 | Method | Pieces | Active | Median vx | R@2 | R@4 | sJump | Grid jump | dupW | Holonomy | JF cm² | Max JF cm² | Iso10 | Fiber | Bleed | Seconds |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| A · GrowPatch | 30 | 100,385 | 5.409 | 19.09% | 41.22% | 41.14% | 6.64% | 70.364% | 0.000% | 0.3608 | 0.0706 | 14.20% | 0.3249 | 0.14% | 2.122 |
-| B · HerculeX-style | 27 | 66,474 | 6.054 | 20.21% | 39.97% | 40.54% | 5.95% | 69.914% | 0.095% | 0.3502 | 0.0688 | 17.95% | 0.3335 | 0.16% | 1.966 |
-| 5249bef | 51 | 60,272 | 1.748 | 60.29% | 84.97% | 0.37% | 0.35% | 7.864% | 0.000% | 1.0133 | 0.0810 | 85.61% | 0.3729 | 0.00% | 27.623 |
-| b4c006c | 94 | 59,885 | 1.547 | 74.14% | 90.12% | 0.24% | 0.17% | 0.020% | 0.000% | 1.0779 | 0.0759 | 90.59% | 0.3748 | 0.00% | 5.533 |
-| **Wave B** | 56 | 58,051 | 1.318 | 79.08% | 89.91% | 0.24% | 0.19% | 0.014% | 0.000% | 1.0484 | 0.0763 | 96.30% | 0.3875 | 0.00% | 5.624 |
+| A · GrowPatch | 30 | 100,385 | 5.409 | 19.09% | 41.22% | 41.142% | 6.64% | 70.364% | 0.000% | 0.3608 | 0.0706 | 14.20% | 0.3249 | 0.14% | 1.962 |
+| B · HerculeX-style | 27 | 66,474 | 6.054 | 20.21% | 39.97% | 40.537% | 5.95% | 69.914% | 0.095% | 0.3502 | 0.0688 | 17.95% | 0.3335 | 0.16% | 1.984 |
+| 5249bef | 51 | 60,272 | 1.748 | 60.29% | 84.97% | 0.368% | 0.35% | 7.864% | 0.000% | 1.0133 | 0.0810 | 85.61% | 0.3729 | 0.00% | 27.623 |
+| b4c006c | 94 | 59,885 | 1.547 | 74.14% | 90.12% | 0.242% | 0.17% | 0.020% | 0.000% | 1.0779 | 0.0759 | 90.59% | 0.3748 | 0.00% | 5.533 |
+| 54ddc82 | 56 | 58,051 | 1.318 | 79.08% | 89.91% | 0.245% | 0.19% | 0.014% | 0.000% | 1.0484 | 0.0763 | 96.30% | 0.3875 | 0.00% | 5.624 |
+| Wave C | 95 | 59,793 | 1.308 | 79.76% | 90.89% | 0.242% | 0.17% | 0.013% | 0.000% | 1.0916 | 0.0765 | 96.43% | 0.3859 | 0.00% | 5.747 |
 
 ## 5. Ablation means
 
 | Method | Pieces | Active | Median vx | R@2 | R@4 | sJump | Grid jump | dupW | Holonomy | JF cm² | Max JF cm² | Iso10 | Fiber | Bleed | Seconds |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Full | 54.50 | 48,442 | 1.722 | 65.36% | 80.74% | 1.00% | 1.30% | 0.024% | 0.000% | 0.9567 | 0.0680 | 97.75% | 0.3863 | 0.00% | 5.559 |
-| No stitching | 54.75 | 48,577 | 1.708 | 65.48% | 80.93% | 1.00% | 1.32% | 0.020% | 0.000% | 0.9608 | 0.0680 | 97.79% | 0.3862 | 0.00% | 5.268 |
-| No precision cuts | 49.75 | 49,401 | 1.657 | 66.04% | 81.90% | 2.15% | 2.47% | 0.063% | 0.000% | 0.9643 | 0.0682 | 97.38% | 0.3858 | 0.00% | 5.851 |
-| No planarity floor | 104.50 | 51,134 | 1.642 | 66.76% | 82.77% | 0.94% | 1.18% | 0.033% | 0.000% | 0.9886 | 0.0680 | 97.83% | 0.3811 | 0.00% | 6.055 |
-| 3-voxel mesh | 54.50 | 48,442 | 1.895 | 61.75% | 80.45% | 1.00% | 1.31% | 0.024% | 0.000% | 0.9491 | 0.0676 | 98.03% | 0.3762 | 0.00% | 5.397 |
-| No chart partition | 82.00 | 54,186 | 1.639 | 65.21% | 82.86% | 4.12% | 3.98% | 12.371% | 0.000% | 0.9532 | 0.0779 | 91.63% | 0.3761 | 0.00% | 6.194 |
-| No mesh CT refinement | 54.50 | 48,442 | 1.923 | 57.47% | 79.81% | 1.00% | 1.18% | 0.024% | 0.000% | 0.9602 | 0.0681 | 94.36% | 0.3934 | 0.00% | 6.804 |
-| No CT enhancement or mesh refinement | 62.50 | 54,914 | 1.999 | 54.33% | 80.36% | 1.41% | 1.66% | 0.034% | 0.000% | 0.9602 | 0.0670 | 94.14% | 0.3932 | 0.00% | 5.045 |
-| No Hodge, cycle, neck or chart cuts | 54.50 | 54,422 | 5.835 | 33.96% | 46.74% | 45.59% | 19.68% | 62.319% | 0.000% | 0.3729 | 0.0454 | 70.23% | 0.3375 | 0.00% | 4.017 |
-| No junction gate | 52.50 | 49,229 | 1.651 | 66.16% | 82.06% | 1.50% | 1.74% | 0.067% | 0.000% | 1.0046 | 0.0666 | 97.64% | 0.3860 | 0.00% | 5.570 |
-| No coupled mesh optimization | 54.50 | 48,442 | 2.562 | 44.32% | 73.41% | 1.00% | 1.08% | 0.024% | 0.000% | 0.8112 | 0.0608 | 16.86% | 0.3682 | 0.00% | 4.623 |
-| Fixed slab | 54.50 | 48,442 | 1.722 | 65.36% | 80.74% | 1.00% | 1.30% | 0.024% | 0.000% | 0.9567 | 0.0680 | 97.75% | 0.3871 | 1.20% | 5.922 |
+| Full | 186.50 | 52,649 | 1.528 | 68.82% | 85.65% | 0.908% | 1.62% | 0.023% | 0.000% | 1.0508 | 0.0683 | 98.03% | 0.3838 | 0.00% | 7.462 |
+| No stitching | 189 | 52,647 | 1.529 | 68.84% | 85.64% | 0.906% | 1.61% | 0.026% | 0.000% | 1.0509 | 0.0682 | 98.11% | 0.3836 | 0.00% | 7.197 |
+| No precision cuts or continuation | 133.25 | 53,232 | 1.538 | 68.67% | 85.79% | 2.130% | 2.70% | 0.060% | 0.000% | 1.0346 | 0.0683 | 97.45% | 0.3840 | 0.00% | 7.146 |
+| No planarity floor | 186.50 | 52,649 | 1.528 | 68.82% | 85.65% | 0.908% | 1.62% | 0.023% | 0.000% | 1.0508 | 0.0683 | 98.03% | 0.3838 | 0.00% | 7.241 |
+| 3-voxel grid | 186.50 | 52,649 | 1.714 | 64.98% | 85.30% | 0.908% | 1.61% | 0.023% | 0.000% | 1.0403 | 0.0680 | 98.26% | 0.3730 | 0.00% | 6.128 |
+| No chart partition | 82 | 54,186 | 1.622 | 65.54% | 83.32% | 4.124% | 4.26% | 12.371% | 0.000% | 0.9623 | 0.0779 | 91.76% | 0.3823 | 0.00% | 6.014 |
+| No mesh CT refinement | 186.50 | 52,649 | 1.759 | 59.75% | 83.59% | 0.908% | 1.14% | 0.023% | 0.000% | 0.9998 | 0.0681 | 94.73% | 0.3813 | 0.00% | 6.864 |
+| No CT enhancement or refinement | 226 | 59,271 | 1.868 | 56.49% | 83.84% | 1.101% | 1.35% | 0.020% | 0.000% | 1.0077 | 0.0587 | 95.06% | 0.3799 | 0.00% | 5.988 |
+| No Hodge, cycle, neck or chart cuts | 54.50 | 54,422 | 5.670 | 34.44% | 47.52% | 45.586% | 19.50% | 62.319% | 0.000% | 0.3783 | 0.0456 | 71.40% | 0.3579 | 0.00% | 4.467 |
+| No junction gate | 140.50 | 53,056 | 1.532 | 68.78% | 85.86% | 1.544% | 2.09% | 0.052% | 0.000% | 1.0732 | 0.0669 | 97.68% | 0.3841 | 0.00% | 6.483 |
+| No coupled mesh optimization | 186.50 | 52,649 | 2.310 | 45.80% | 76.66% | 0.908% | 0.98% | 0.023% | 0.000% | 0.8151 | 0.0608 | 16.41% | 0.3585 | 0.00% | 5.647 |
+| Fixed slab | 186.50 | 52,649 | 1.528 | 68.82% | 85.65% | 0.908% | 1.62% | 0.023% | 0.000% | 1.0508 | 0.0683 | 98.03% | 0.3851 | 3.65% | 7.607 |
 
-The precision ablation disables weak-link splitting, local core growth, angular cuts and fringe recovery. The support ablation retains the original 16-surfel minimum. CT refinement includes supported gap extension, boundary clipping and normal-profile fitting. The CT enhancement ablation disables both the stage-one CT boost and mesh CT refinement. The seam test still uses CT. The coupled optimization ablation also removes tangent correction, hole filling, barrier forces and edge relaxation.
+The precision ablation disables weak-link splitting, local core growth, angular cuts, independent remnant recovery and unique attachment together. Disabling the support floor leaves the 16-surfel minimum in place. CT refinement includes grid extension, clipping and normal-profile fitting. The CT enhancement ablation disables both stage-one CT boosting and mesh CT refinement. The seam test still uses CT. The coupled optimization ablation also removes tangent correction, gap filling, barrier forces and edge relaxation.
 
 ## 6. Timing and export checks
 
-Wall times include one pipeline pass. Full development runs include the 40 largest exports per crop. Baselines, ablations and held-out runs are in memory. Data loading and scoring are outside the timer. Native kernels use at most four workers and BLAS uses one thread.
+Full development timings include one complete trace and the 40 largest exports per crop. Baselines, ablations and held-out runs are in memory. Loading and evaluation are outside the timer. These are single wall-clock measurements under variable machine load. Wave C used macOS arm64, Python 3.13.15, NumPy 2.5.5, SciPy 1.18.1, pybind11 3.1.0 and tifffile 2026.12.12. The CPU kernels use up to four workers, with single-threaded BLAS.
 
-| Mean seconds | 5249bef | b4c006c | Wave B |
-|---|---:|---:|---:|
-| Crests | 8.792 | 3.329 | 2.469 |
-| Graph and winding | 18.393 | 1.011 | 0.976 |
-| Mesh | 2.938 | 1.594 | 1.538 |
-| Rendering | 0.988 | 0.410 | 0.375 |
-| End to end | 31.253 | 6.532 | 5.559 |
+| Mean seconds | 5249bef | b4c006c | 54ddc82 | Wave C |
+|---|---:|---:|---:|---:|
+| Crests | 8.792 | 3.329 | 2.469 | 3.030 |
+| Graph and winding | 18.393 | 1.011 | 0.976 | 1.289 |
+| Mesh | 2.938 | 1.594 | 1.538 | 2.223 |
+| Rendering | 0.988 | 0.410 | 0.375 | 0.702 |
+| End to end | 31.253 | 6.532 | 5.559 | 7.462 |
 
-All 160 VC3D directories passed the CLI audit and independent checks for finite float32 XYZ, positive global Z, invalid triples of −1, valid quads, connected masks, matching winding channels, metadata bounds and scale [0.4, 0.4]. Metrics include every generated grid.
+All 160 exported meshes passed the CLI audit. [Independent TIFF checks](benchmarks/audit_exports.py) verified finite float32 XYZ values, positive global Z, invalid triples of −1, valid quads, connected masks, winding channels, metadata bounds and scale [0.4, 0.4]. Metrics above include every generated grid.
 
-| Scroll | Valid meshes | Vertices | Minimum Z |
-|---|---:|---:|---:|
-| PHerc0125 | 40/40 | 248,010 | 6905.0 |
-| PHerc0800 | 40/40 | 191,446 | 13932.0 |
-| PHerc1203 | 40/40 | 262,005 | 9784.0 |
-| PHerc0358 | 40/40 | 279,669 | 4010.0 |
+In a separate PHerc0800 run, the installed 0.3.0 wheel produced 25,972 relative rays with 51,944 crossings using `--export-spiral`. All six array hashes matched the manifest. The [quickstart](examples/quickstart.md) describes the upstream reader check and its limits.
+
+| Scroll | Valid meshes | Vertices | Quads | Minimum Z |
+|---|---:|---:|---:|---:|
+| PHerc0125 | 40/40 | 219,738 | 210,026 | 6905.0 |
+| PHerc0800 | 40/40 | 170,038 | 161,371 | 13932.0 |
+| PHerc1203 | 40/40 | 263,333 | 255,648 | 9784.0 |
+| PHerc0358 | 40/40 | 280,916 | 271,419 | 4010.0 |
+
+### Paired timing check
+
+A [second pass](benchmarks/paired_timings.json) alternated which version ran first on successive crops. Each trace ran in a fresh Python process on the same machine. The four development crops included 40 exports each. The final two ran in memory. Every active count and grid count matched the corresponding scored run. Stage times are ordered by pipeline stage, from crest detection through rendering.
+
+| Crop | Wave B (s) | Wave C (s) |
+|---|---:|---:|
+| PHerc0125 | 10.062 | 9.500 |
+| PHerc0800 | 7.831 | 9.693 |
+| PHerc1203 | 7.818 | 6.743 |
+| PHerc0358 | 8.875 | 7.833 |
+| PHerc0813 | 9.413 | 8.477 |
+| PHerc0826 | 9.205 | 7.394 |
+
+The paired development mean was 8.647 s for Wave B and 8.442 s for Wave C. The release missed the 6 s development target in both passes. PHerc0800 had the largest increase in mesh count, from 57 to 359, and slowed down in this comparison. The other five crops ran faster. These timings vary with system load and one pair per crop gives a limited estimate.
 
 ## 7. Held-out scrolls
 
-The geometry was fixed before fetching these two additional scans. Among the unused scrolls in the index, both had matching public masks and umbilicus files. For each scan, [the selector](benchmarks/holdout.py) centers a crop on the allowed patch center enclosing the most allowed patch centers. Lexicographically greatest XYZ breaks ties. Selection uses annotation density and therefore favors well-annotated regions. Two crops provide a limited check of transfer. [Held-out measurements](benchmarks/holdout.json) remain separate from the four development means.
-
-R@2 improved on both crops at the new spacing. R@4 and jump-free area declined on both. The development-set reduction in sJump did not repeat here. Both timings exceeded eight seconds, including the previous version on the same crops. These are single runs under variable machine load.
+The two additional scans use the same parameters as the development runs. The [selector](benchmarks/holdout.py) centers a crop on the allowed patch center enclosing the most allowed patch centers. Lexicographically greatest XYZ breaks ties. This favors well-annotated regions. These two crops were previously evaluated in Wave B. Their [measurements](benchmarks/holdout.json) remain separate from the four development means.
 
 ### PHerc0813 · (2922, 3001, 4890) · 17 wraps · 204,555 GT nodes
 
 | Method | Pieces | Active | Median vx | R@2 | R@4 | sJump | Grid jump | dupW | Holonomy | JF cm² | Max JF cm² | Iso10 | Fiber | Bleed | Seconds |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| b4c006c | 107 | 62,032 | 1.680 | 63.77% | 86.32% | 1.08% | 1.23% | 0.032% | 0.000% | 1.2096 | 0.0845 | 93.41% | 0.3902 | 0.00% | 16.409 |
-| Wave B | 55 | 59,246 | 1.502 | 66.81% | 85.15% | 1.11% | 1.45% | 0.014% | 0.000% | 1.1816 | 0.0830 | 99.05% | 0.4007 | 0.00% | 13.375 |
+| b4c006c | 107 | 62,032 | 1.680 | 63.77% | 86.32% | 1.084% | 1.23% | 0.032% | 0.000% | 1.2096 | 0.0845 | 93.41% | 0.3902 | 0.00% | 16.409 |
+| Wave B | 55 | 59,246 | 1.502 | 66.81% | 85.15% | 1.113% | 1.45% | 0.014% | 0.000% | 1.1816 | 0.0830 | 99.05% | 0.4007 | 0.00% | 13.375 |
+| Wave C | 109 | 61,878 | 1.490 | 67.89% | 86.96% | 1.085% | 1.56% | 0.016% | 0.000% | 1.2345 | 0.0830 | 98.99% | 0.3959 | 0.00% | 8.445 |
 
 ### PHerc0826 · (3680, 4074, 8210) · 11 wraps · 237,322 GT nodes
 
 | Method | Pieces | Active | Median vx | R@2 | R@4 | sJump | Grid jump | dupW | Holonomy | JF cm² | Max JF cm² | Iso10 | Fiber | Bleed | Seconds |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| b4c006c | 112 | 55,835 | 1.599 | 69.89% | 91.72% | 0.27% | 0.51% | 0.029% | 0.000% | 0.6132 | 0.0672 | 94.44% | 0.3525 | 0.00% | 9.417 |
-| Wave B | 45 | 51,777 | 1.396 | 74.22% | 91.13% | 0.27% | 0.61% | 0.015% | 0.000% | 0.5934 | 0.0668 | 98.79% | 0.3628 | 0.00% | 12.291 |
+| b4c006c | 112 | 55,835 | 1.599 | 69.89% | 91.72% | 0.269% | 0.51% | 0.029% | 0.000% | 0.6132 | 0.0672 | 94.44% | 0.3525 | 0.00% | 9.417 |
+| Wave B | 45 | 51,777 | 1.396 | 74.22% | 91.13% | 0.273% | 0.61% | 0.015% | 0.000% | 0.5934 | 0.0668 | 98.79% | 0.3628 | 0.00% | 12.291 |
+| Wave C | 117 | 55,628 | 1.385 | 75.01% | 92.08% | 0.269% | 0.65% | 0.029% | 0.000% | 0.6156 | 0.0668 | 98.77% | 0.3635 | 0.00% | 8.452 |

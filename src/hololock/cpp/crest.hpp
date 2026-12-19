@@ -18,6 +18,15 @@ using Volume = py::array_t<float, py::array::c_style | py::array::forcecast>;
 using Tensor = std::array<Volume, 6>;
 using Index = py::ssize_t;
 
+inline auto histogram(const py::array_t<std::uint8_t, py::array::c_style | py::array::forcecast>& ct) {
+    std::array<Index, 256> counts{};
+    const auto* values = ct.data();
+    const Index size = ct.size();
+    py::gil_scoped_release release;
+    for (Index i = 0; i < size; ++i) ++counts[values[i]];
+    return counts;
+}
+
 template<typename F>
 void parallel(Index size, F task) {
     if (size < 256) return task(0, size);
@@ -239,6 +248,7 @@ inline py::array_t<bool> deduplicate(const Volume& positions, py::array_t<Index>
 } // namespace crest
 
 inline void bind_crest(pybind11::module_& m) {
+    m.def("crest_histogram", &crest::histogram);
     m.def("crest_convolve", &crest::convolve);
     m.def("crest_sheetness", &crest::sheetness);
     m.def("crest_coarse_frames", &crest::coarse_frames);

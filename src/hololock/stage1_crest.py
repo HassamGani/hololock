@@ -31,16 +31,15 @@ def _smooth(vol, g):
 def _hessian(vol, sigma):
     g, d, dd = [_gauss(sigma, order) for order in range(3)]
     z = _conv(vol, g, 0)
-    zy = _conv(z, g, 1)
+    xx = _conv(_conv(z, g, 1), dd, 2)
+    yy = _conv(_conv(z, dd, 1), g, 2)
+    xy = _conv(_conv(z, d, 1), d, 2)
+    del z
+    zz = _conv(_conv(_conv(vol, dd, 0), g, 1), g, 2)
     dz = _conv(vol, d, 0)
-    return (
-        _conv(zy, dd, 2),
-        _conv(_conv(z, dd, 1), g, 2),
-        _conv(_conv(_conv(vol, dd, 0), g, 1), g, 2),
-        _conv(_conv(z, d, 1), d, 2),
-        _conv(_conv(dz, g, 1), d, 2),
-        _conv(_conv(dz, d, 1), g, 2),
-    )
+    xz = _conv(_conv(dz, g, 1), d, 2)
+    yz = _conv(_conv(dz, d, 1), g, 2)
+    return xx, yy, zz, xy, xz, yz
 
 
 def _structure(vol, sigma, rho):
@@ -48,17 +47,26 @@ def _structure(vol, sigma, rho):
     z = _conv(vol, g, 0)
     gx = _conv(_conv(z, g, 1), d, 2)
     gy = _conv(_conv(z, d, 1), g, 2)
-    gz = _conv(_conv(_conv(vol, d, 0), g, 1), g, 2)
     del z
+    gz = _conv(_conv(_conv(vol, d, 0), g, 1), g, 2)
     kernel = _gauss(rho)
-    return tuple(_smooth(a * b, kernel) for a, b in (
-        (gx, gx), (gy, gy), (gz, gz), (gx, gy), (gx, gz), (gy, gz)
-    ))
+    xx = _smooth(gx * gx, kernel)
+    xy = _smooth(gx * gy, kernel)
+    gx *= gz
+    xz = _smooth(gx, kernel)
+    del gx
+    yy = _smooth(gy * gy, kernel)
+    gy *= gz
+    yz = _smooth(gy, kernel)
+    del gy
+    gz *= gz
+    zz = _smooth(gz, kernel)
+    return xx, yy, zz, xy, xz, yz
 
 
 def _ct_levels(ct):
     if ct.dtype == np.uint8:
-        hist = np.bincount(ct.ravel(), minlength=256).cumsum()
+        hist = np.cumsum(hololock_core.crest_histogram(ct))
         q = (ct.size - 1) * np.array([0.10, 0.50, 0.90])
         lo = np.searchsorted(hist, np.floor(q), side="right")
         hi = np.searchsorted(hist, np.ceil(q), side="right")
@@ -76,6 +84,7 @@ def compute_stage1_features(
     use_ct_enhance: bool = True,
     use_junction_gate: bool = True,
     use_mps: bool = True,
+    compact=False,
 ) -> dict[str, Any]:
     """Compute features in C++ on CPU. The use_mps flag remains for API compatibility."""
     if ct.ndim != 3 or not ct.size or m7.shape != ct.shape:
@@ -86,29 +95,48 @@ def compute_stage1_features(
     for vol in (ct, m7):
         if np.issubdtype(vol.dtype, np.floating) and not np.isfinite(vol).all():
             raise ValueError("Expected finite CT and mask intensities")
-    ct_f = ct.astype(np.float32) / 255.0
-    m7_np = m7.astype(np.float32) / 255.0
+    ct_f = ct.astype(np.float32)
+    ct_f /= 255.0
+    m7_np = m7.astype(np.float32)
+    m7_np /= 255.0
     g = _gauss(1.0)
     ct_smooth_cpu = _smooth(ct_f, g)
     prob = _smooth(m7_np, g)
+    if compact:
+        del m7_np
     ct_sheet_np = np.zeros(ct.shape, dtype=np.float32)
     if use_ct_enhance:
         ct_med, ct_iqr = _ct_levels(ct)
-        ct_n = np.clip((ct_f - ct_med) / ct_iqr, -3.0, 4.0)
+        ct_n = ct_f - ct_med
+        ct_n /= ct_iqr
+        np.clip(ct_n, -3.0, 4.0, out=ct_n)
         for sigma in (1.0, 1.8):
             plate = hololock_core.crest_sheetness(_hessian(ct_n, sigma), sigma * sigma)
             np.maximum(ct_sheet_np, plate, out=ct_sheet_np)
             del plate
         del ct_n
-        ct_hi = np.clip((ct_smooth_cpu - (ct_med + 0.25 * ct_iqr)) / (0.65 * ct_iqr), 0.0, 1.0)
+        ct_hi = ct_smooth_cpu - (ct_med + 0.25 * ct_iqr)
+        ct_hi /= 0.65 * ct_iqr
+        np.clip(ct_hi, 0.0, 1.0, out=ct_hi)
         ct_boost = (ct_sheet_np ** 1.2) * ct_hi
-        prob *= 0.45 + 0.55 * np.maximum(ct_hi, ct_sheet_np)
-        prob = 1.0 - (1.0 - prob) * (1.0 - 0.55 * ct_boost)
+        np.maximum(ct_hi, ct_sheet_np, out=ct_hi)
+        ct_hi *= 0.55
+        ct_hi += 0.45
+        prob *= ct_hi
+        np.subtract(1.0, prob, out=prob)
+        ct_boost *= 0.55
+        np.subtract(1.0, ct_boost, out=ct_boost)
+        prob *= ct_boost
+        np.subtract(1.0, prob, out=prob)
         del ct_hi, ct_boost
+    if compact:
+        del ct_sheet_np
 
     st_j = _structure(prob, 1.0, 2.0)
     st_f = _structure(ct_f, 0.8, 2.5)
-    n_s2, plan_s2 = hololock_core.crest_coarse_frames(st_j)
+    del ct_f
+    if use_junction_gate or not compact:
+        n_s2, plan_s2 = hololock_core.crest_coarse_frames(st_j)
     s = 2
     if use_junction_gate:
         yy = np.arange(0, Y, s, dtype=np.float32)[None, :, None] + float(lo_xyz[1])
@@ -124,25 +152,27 @@ def compute_stage1_features(
         p_thick = uniform_filter((p_s2 >= 0.25).astype(np.float32), size=5)
         thick_risk = np.clip((p_thick - 0.45) / 0.35, 0.0, 1.0)
         junc_s2 = np.clip(0.45 * plan_drop + 0.35 * np.clip(n_disp / 0.18, 0.0, 1.0) + 0.20 * thick_risk, 0.0, 1.0)
-        # Upsample cleanly via repeat to full (Z, Y, X)
-        junction_risk = np.repeat(np.repeat(np.repeat(junc_s2, s, axis=0), s, axis=1), s, axis=2)[:Z, :Y, :X]
     else:
-        junction_risk = np.zeros((Z, Y, X), dtype=np.float32)
+        junc_s2 = np.zeros(prob[::s, ::s, ::s].shape, dtype=np.float32)
 
-    planarity = np.repeat(np.repeat(np.repeat(plan_s2, s, axis=0), s, axis=1), s, axis=2)[:Z, :Y, :X]
-    return {
+    features = {
         "prob": prob,
-        "m7_prob": m7_np,
         "ct_smooth": ct_smooth_cpu,
-        "ct_sheet": ct_sheet_np,
         "st_j": st_j,
         "st_f": st_f,
-        "planarity": planarity,
-        "junction_risk": junction_risk,
         "umb_xy_at_z": umb_xy_at_z,
         "lo_xyz": lo_xyz,
         "device": "cpu",
     }
+    if compact:
+        features["junction_risk_s2"] = junc_s2
+    else:
+        def upsample(a):
+            return a.repeat(s, 0).repeat(s, 1).repeat(s, 2)[:Z, :Y, :X]
+
+        features.update(m7_prob=m7_np, ct_sheet=ct_sheet_np, planarity=upsample(plan_s2),
+                        junction_risk=upsample(junc_s2))
+    return features
 
 
 def query_surfel_frames(
@@ -159,6 +189,9 @@ def query_surfel_frames(
     ix = np.clip(np.rint(pos_xyz[:, 0]).astype(np.int32), 0, X - 1)
     iy = np.clip(np.rint(pos_xyz[:, 1]).astype(np.int32), 0, Y - 1)
     iz = np.clip(np.rint(pos_xyz[:, 2]).astype(np.int32), 0, Z - 1)
+    if "wsm" in features:
+        from .wsm import wsm_frames
+        return wsm_frames(features, iz, iy, ix)
 
     jxx, jyy, jzz, jxy, jxz, jyz = [a[iz, iy, ix] for a in features["st_j"]]
     m = np.empty((len(pos_xyz), 3, 3), dtype=np.float32)
@@ -180,9 +213,18 @@ def query_surfel_frames(
     dot = normal[:, 0] * (rx / rlen) + normal[:, 1] * (ry / rlen)
     normal[dot < 0.0] = -normal[dot < 0.0]
 
+    fiber_dir, fiber_coh = project_fibers(features, normal, iz, iy, ix)
+    if "junction_risk_s2" in features:
+        j_risk = features["junction_risk_s2"][iz // 2, iy // 2, ix // 2]
+    else:
+        j_risk = features["junction_risk"][iz, iy, ix].astype(np.float32)
+    return normal, fiber_dir, fiber_coh, planarity, j_risk
+
+
+def project_fibers(features, normal, iz, iy, ix):
     # Project CT fiber structure tensor onto the local tangent plane orthogonal to `normal`
     fxx, fyy, fzz, fxy, fxz, fyz = [a[iz, iy, ix] for a in features["st_f"]]
-    fm = np.empty((len(pos_xyz), 3, 3), dtype=np.float32)
+    fm = np.empty((len(normal), 3, 3), dtype=np.float32)
     fm[:, 0, 0], fm[:, 0, 1], fm[:, 0, 2] = fxx, fxy, fxz
     fm[:, 1, 0], fm[:, 1, 1], fm[:, 1, 2] = fxy, fyy, fyz
     fm[:, 2, 0], fm[:, 2, 1], fm[:, 2, 2] = fxz, fyz, fzz
@@ -210,8 +252,7 @@ def query_surfel_frames(
     fiber_dir = (np.cos(ang)[:, None] * t1 + np.sin(ang)[:, None] * t2).astype(np.float32)
     fiber_dir /= np.linalg.norm(fiber_dir, axis=1, keepdims=True) + 1e-9
 
-    j_risk = features["junction_risk"][iz, iy, ix].astype(np.float32)
-    return normal, fiber_dir, fiber_coh, planarity, j_risk
+    return fiber_dir, fiber_coh
 
 
 def extract_crest_surfels(

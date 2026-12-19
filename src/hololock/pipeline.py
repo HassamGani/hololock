@@ -17,8 +17,8 @@ from .stage4_render import render_sheets
 
 def run_hololock(
     scroll: str,
-    ct: np.ndarray,
-    m7: np.ndarray,
+    ct: np.ndarray | None,
+    m7: np.ndarray | None,
     umb_xy_at_z: np.ndarray,
     lo_xyz: np.ndarray,
     cell_stride: int = 6,
@@ -43,27 +43,39 @@ def run_hololock(
     use_ct_refine=True,
     use_precision_cuts=True,
     use_stitching=True,
-    min_chart_support=144,
+    min_chart_support=8,
+    wsm=None,
 ) -> SheetResult:
     t0 = time.perf_counter()
 
     # Stage 1: Fiber-aware anisotropic crest & recto enhancement + Y-junction detection
     t1 = time.perf_counter()
-    features = compute_stage1_features(
-        ct,
-        m7,
-        umb_xy_at_z,
-        lo_xyz,
-        use_ct_enhance=use_ct_enhance,
-        use_junction_gate=use_junction_gate,
-        use_mps=use_mps,
-    )
+    if wsm is not None:
+        from .wsm import filter_wsm_links, wsm_features
+        if m7 is not None or ct is not None:
+            raise ValueError("Use a single WSM bundle with optional CT for rendering")
+        features = wsm_features(wsm, umb_xy_at_z, lo_xyz)
+        ct = wsm["ct"] if wsm["ct"] is not None else wsm["prob"]
+        use_ct_enhance = use_fiber_weights = use_stitching = False
+        method_name = "HoloLock_WSM"
+    else:
+        features = compute_stage1_features(
+            ct,
+            m7,
+            umb_xy_at_z,
+            lo_xyz,
+            use_ct_enhance=use_ct_enhance,
+            use_junction_gate=use_junction_gate,
+            use_mps=use_mps,
+            compact=True,
+        )
     surfels = extract_crest_surfels(
         features,
         cell_stride=cell_stride,
         prob_thresh=prob_thresh,
         use_ct_peak_snap=True,
     )
+    features.pop('st_j', None)
     s1_time = time.perf_counter() - t1
 
     # Stage 2: Holonomy-locked topological winding & Y-junction decoupling
@@ -80,6 +92,8 @@ def run_hololock(
         use_fiber_weights=use_fiber_weights,
         fork_cut=True,
     )
+    if wsm is not None:
+        graph = filter_wsm_links(graph, surfels["pos"], wsm)
     s2 = solve_hololock_stage2(
         surfels,
         graph,
@@ -123,6 +137,8 @@ def run_hololock(
         export_grids_to_tifxyz(grids, export_tifxyz_dir, lo_xyz, prefix=f"{scroll}_hololock")
 
     diag = dict(s2["diagnostics"])
+    if wsm is not None:
+        diag.update(mode="wsm", render_source="ct" if wsm["ct"] is not None else "band_p")
     diag.update(
         {
             "num_surfels": int(len(surfels["pos"])),
