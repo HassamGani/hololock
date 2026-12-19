@@ -60,11 +60,11 @@ def test_compact_features_preserve_crest_samples(gate):
 def test_continuation_stops_at_unsupported_grid_boundary():
     from hololock.stage3_mesh import _parameterize_sheet_to_grid
 
-    x, y = np.meshgrid(np.arange(24, 56, 5), np.arange(24, 56, 5))
+    x, y = np.meshgrid(np.arange(24, 56, 5), np.arange(24, 51, 5))
     pos = np.stack([x, y, np.full_like(x, 10)], axis=-1).reshape(-1, 3).astype(np.float32)
     normals = np.tile([0., 0., 1.], (len(pos), 1))
     volume = np.zeros((21, 80, 80), np.float32)
-    volume[10, 24:55, 12:55] = 1.
+    volume[10, 24:50, 12:55] = 1.
     grid = _parameterize_sheet_to_grid(pos, normals, np.zeros((21, 2)), np.zeros(3), step_vx=2.5,
                                        support=dict(prob=volume, ct_smooth=volume))
     xyz = grid["xyz"][grid["valid"]]
