@@ -1,0 +1,61 @@
+{
+  "scroll": "PHerc1447_w058",
+  "volume_shape_zyx": [
+    768,
+    512,
+    512
+  ],
+  "slabs": [
+    [
+      0,
+      320
+    ],
+    [
+      224,
+      544
+    ],
+    [
+      448,
+      768
+    ]
+  ],
+  "num_slabs": 3,
+  "voxel_um": 8.64,
+  "num_slab_sheets": 182,
+  "num_stitched_sheets": 31,
+  "sheets_spanning_full_height": 16,
+  "seam_links": 119,
+  "seam_winding_consistency": 1.0,
+  "seam_init_bad_quad": 222,
+  "seam_final_bad_quad": 0,
+  "seam_resid_med_vx": 1.122,
+  "seam_resid_p90_vx": 3.003,
+  "seam_resid_med_um": 9.69,
+  "total_stitched_area_cm2": 7.845,
+  "largest_stitched_sheet_cm2": 3.134,
+  "per_seam": [
+    {
+      "seam": "s0-s1",
+      "overlap_z": [
+        224,
+        320
+      ],
+      "matched_surfel_pairs": 46727,
+      "matched_sheet_links": 59,
+      "resid_med_vx": 1.2284540720677133,
+      "resid_p90_vx": 3.0021072745166406
+    },
+    {
+      "seam": "s1-s2",
+      "overlap_z": [
+        448,
+        544
+      ],
+      "matched_surfel_pairs": 45743,
+      "matched_sheet_links": 60,
+      "resid_med_vx": 1.0014424937931026,
+      "resid_p90_vx": 3.0034062970814563
+    }
+  ],
+  "runtime_s": 759.31
+}

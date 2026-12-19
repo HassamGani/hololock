@@ -1,0 +1,46 @@
+{
+  "scroll": "PHerc1447_w058",
+  "roi_xyz": [
+    [
+      2208,
+      2816,
+      13520
+    ],
+    [
+      2720,
+      3328,
+      14288
+    ]
+  ],
+  "prize_allowed": true,
+  "herculex_commit": "d1d5c6cf2c4ebc9788efed03323bdba34d4bea52",
+  "common_valid_px": 258858,
+  "common_valid_frac": 0.9875,
+  "upstream_herculex_fixed": {
+    "corr": -0.0053,
+    "cnr": 0.119,
+    "roc_auc": 0.6995,
+    "dice_top15": 0.0874,
+    "false_ink_bg": 0.0317,
+    "surf_dist_med_vx": 3.39,
+    "bleed_frac": 0.1803
+  },
+  "hololock_fixed_ablation": {
+    "corr": 0.2851,
+    "cnr": 0.658,
+    "roc_auc": 0.7087,
+    "dice_top15": 0.3908,
+    "false_ink_bg": 0.0084,
+    "surf_dist_med_vx": 3.968,
+    "bleed_frac": 0.0761
+  },
+  "hololock_voronoi_clamped": {
+    "corr": 0.4007,
+    "cnr": 1.33,
+    "roc_auc": 0.7595,
+    "dice_top15": 0.4169,
+    "false_ink_bg": 0.0001,
+    "surf_dist_med_vx": 3.968,
+    "bleed_frac": 0.0
+  }
+}
