@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.dylib
+*.o
+build/
+data/cache/
+data/raw/
+data/tmp/
+tmp/
+.DS_Store
+*.egg-info/
+.pytest_cache/
+outputs/
+benchmarks/vis_cache/
