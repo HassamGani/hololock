@@ -2,7 +2,10 @@
 
 HoloLock traces papyrus sheets in Herculaneum CT volumes on CPU. Use aligned CT and m7 masks or supply dense WSM v3 predictions. The solver separates touching wraps with integer winding constraints, fits regular grids, and exports VC3D `tifxyz` meshes and optional relative winding constraints for villa’s `spiral-fitting`.
 
-**HoloLock 0.3.0** · [Three-command quickstart](examples/quickstart.md) · [Docker and build instructions](CONTRIBUTING.md) · [Benchmark report](BENCHMARKS.md) · [MIT license](LICENSE)
+[![CI](https://github.com/HassamGani/hololock/actions/workflows/ci.yml/badge.svg)](https://github.com/HassamGani/hololock/actions/workflows/ci.yml)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/HassamGani/hololock/blob/main/examples/hololock_colab_quickstart.ipynb)
+
+**HoloLock 0.3.1** · [Colab quickstart](examples/hololock_colab_quickstart.ipynb) · [Three-command quickstart](examples/quickstart.md) · [Docker and build instructions](CONTRIBUTING.md) · [Benchmark report](BENCHMARKS.md) · [MIT license](LICENSE)
 
 ## Four-scroll results
 
@@ -115,21 +118,31 @@ Each panel shows the largest grid for that run. The labels report the method's s
 
 Benchmarked on **6 diverse Herculaneum scrolls** (`143` human-verified `ATLAS-15k` physical wraps, `2.38M` GT nodes, strictly `3DINK_PRIZE_ALLOWED == True`) against the **real compiled `adambetka2/HerculeX` C11+Metal binary** (`d1d5c6cf`), **multi-slab `768`-slice stitching**, and **live `Reader-V3` (`508/508` exact weights)** on two unseen prize-allowed scrolls:
 
-### 6-Scroll Head-to-Head (`b4c006c` engine vs real `adambetka2/HerculeX`)
+### 6-Scroll Head-to-Head (real compiled `adambetka2/HerculeX` `d1d5c6cf`)
 | Method | GT Med (`vx` / `µm`) ↓ | R@2 vx ↑ | R@4 vx ↑ | sJump ↓ | dupW ↓ | hol ↓ | jfArea ↑ | iso10 ↑ | Bleed ↓ | Runtime |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Baseline A (`m7 + GrowPatch`) | 5.835 / 53.0 | 14.42% | 37.63% | 56.45% | 77.319% | 0.000%* | 0.230 cm² | 11.15% | 0.42% | 2.16 s |
 | Upstream `HerculeX` (raw `6-vx`) | 3.069 / 28.0 | 16.63% | 77.49% | 4.42% | 1.114% | 0.000% | 0.964 cm² | 97.75% | 4.42% | **0.75 s** |
 | Upstream `HerculeX` (`3-vx` interp control) | 1.995 / 18.2 | 52.32% | 84.49% | 4.42% | 1.114% | 0.000% | 0.964 cm² | **98.16%** | 2.00% | 0.75 s |
-| **HoloLock v2 (`b4c006c`, Standalone)** | 1.712 / 15.6 | 65.58% | 87.06% | **3.91%** | **0.048%** | **0.000%** | 1.044 cm² | 93.11% | **0.00%** | 5.92 s |
-| **`HerculeX + HoloLock S3/4` (Hybrid)** | **1.699 / 15.5** | **65.81%** | **88.43%** | 4.42% | 1.114% | **0.000%** | **1.084 cm²** | 92.75% | **0.00%** | 5.09 s |
+| HoloLock v2 (`b4c006c`, step=3.0) | 1.712 / 15.6 | 65.58% | 87.06% | 3.91% | 0.048% | **0.000%** | 1.044 cm² | 93.11% | **0.00%** | 5.92 s |
+| `HerculeX + HoloLock S3/4` (Hybrid) | 1.699 / 15.5 | 65.81% | **88.43%** | 4.42% | 1.114% | **0.000%** | **1.084 cm²** | 92.75% | **0.00%** | 5.09 s |
+| **HoloLock 0.3.0 / 0.3.1 (Standalone, step=2.5)** | **1.482 / 13.5** | **71.20%** | 87.93% | **3.09%** | **0.018%** | **0.000%** | 1.074 cm² | 97.83% | **0.00%** | 5.01 s |
 
-![6-scroll summary benchmark vs real upstream HerculeX](docs/figures_v2/benchmark_6scrolls_b4c006c.png)
+*Fresh 6-scroll results: [`benchmarks/results_6scrolls_v030.json`](benchmarks/results_6scrolls_v030.json) (`fCoh=0.395`, `2` CPU threads + MPS). HoloLock 0.3.0 improves **11/12** metrics vs `b4c006c` (`+5.62 pp R@2`, `−0.230 vx` median error, `62.6×` lower `dupW` than `HerculeX 3-vx`). Tradeoff: mean pieces rise `122.0 → 156.8` (`+34.8`) as stricter cuts preserve uncut sheets on compressed regions such as `PHerc0800`.*
+
+![6-scroll summary benchmark: HoloLock 0.3.0 vs b4c006c and real upstream HerculeX](docs/figures_v2/benchmark_6scrolls_v030.png)
 ![6-scroll cross-section overlays vs real upstream HerculeX](docs/figures_v2/cross_sections_6scrolls_b4c006c.png)
 
+### Standalone CPU Tracer vs Drop-In Booster
+
+HoloLock is designed to work either end-to-end on CPU or as a modular geometry/rendering upgrade on top of existing meshes:
+
+- **Standalone CPU tracer (`hololock trace`)**: shines when you want zero GPU requirement, exact integer-winding holonomy (`0.000%` cycle defects across 1,005,920 retained edges), minimal duplicate-wrap merges (`0.018%` vs `1.114%`, `62.6×` lower than `HerculeX`), high 2-vx recall (`71.20%` vs `52.32%`), zero cross-wrap bleed (`0.00%`), and crisp recto ink separation (`+33.7%` CNR and `4.7×` lower false-ink background than `HerculeX` on `PHerc0841 w00` vs the `2.403 µm` answer key). *Honest tradeoffs*: `5–7 s/crop` on CPU vs `0.75 s` Metal for `HerculeX`, and higher piece counts on heavily cracked crops (`PHerc0800`).
+- **Drop-in Voronoi + Recto-Snap booster (`src/ink_eval/recto_snap.py` + Stage 3/4)**: shines when you already have `HerculeX` or VC3D `tifxyz` meshes and want to keep their sub-second speed and larger sheet continuity while eliminating inter-sheet ink bleed (`25.77% → 0.00%` on `PHerc1447 w058`) and lifting ink `Dice` (`0.623 → 0.715` in the `HerculeX + HoloLock Recto-Snap + Voronoi` hybrid).
+
 ### Multi-Slab Overlapping Seam Stitching (`PHerc1447 w058` & `PHerc0841 w00`)
-- **`PHerc1447 w058`** (`512×512×768`, 3 slabs × `320z`, `96z` overlap): **`100.0%` global seam winding consistency**, median residual **`1.14 vx` (`9.9 µm`)**, `6.87 cm²` (**26 full-height sheets**), `Bad 4-Cycles: 83 → 0` in **`83.2 s`** (`9.1×` faster than Phase 2 `759.3 s`).
-- **`PHerc0841 w00`** (`638×475×694`, 3 slabs × `320z`, `96z` overlap): **`99.7%` seam consistency**, **`1.10 vx` (`10.3 µm`)** median residual, `7.47 cm²` (`1.04 cm²` largest, 11 full-height sheets) in `138.3 s`.
+- **`PHerc1447 w058`** (`512×512×768`, 3 slabs × `320z`, `96z` overlap, `8.64 µm`): **`100.0%` global seam winding consistency** (`159` seam links, `Bad 4-Cycles: 83 → 0`), median residual **`1.14 vx` (`9.8 µm`)**, `6.91 cm²` (**26 full-height sheets**) in **`66.1 s`** (`11.5×` faster than initial `759.3 s`).
+- **`PHerc0841 w00`** (`638×475×694`, 3 slabs × `320z`, `96z` overlap, `9.37 µm`): **`99.9%` seam consistency**, **`1.02 vx` (`9.6 µm`)** median residual, **`8.54 cm²`** (**`3.20 cm²` largest sheet**, `3.1×` larger than `54ddc82`'s `1.04 cm²`) in **`108.8 s`**.
 
 ![Multi-slab 768-slice stitching showcase](docs/figures_v2/multislab_stitch_showcase.png)
 
@@ -137,7 +150,7 @@ Benchmarked on **6 diverse Herculaneum scrolls** (`143` human-verified `ATLAS-15
 Using same-sheet MLS tangent-plane projection (`src/ink_eval/recto_snap.py`), native `1.0-vx` 17-layer spacing, and Voronoi clamping (zero training overlap, strictly `3DINK_PRIZE_ALLOWED == True`):
 - **`PHerc0841 w00` vs `2.403 µm` Answer Key**: **`HoloLock` (CT Recto-Snap + Voronoi)** reaches **`r=0.739`**, **`CNR=4.51` (`+33.7%` vs `HerculeX`'s `3.38`)**, **`AUC=0.981`**, **`false_ink_bg=2.92%`** (vs `HerculeX`'s `13.77%`, human ref `4.06%`), **`bleed=0.00%`** (vs `28.91%`).
 - **`PHerc1447 w058` vs Official Ref**: **`HoloLock` CT Recto-Snap** cuts signed offset **`+1.73 → +0.41 vx`** (`d_med=1.88 vx`), `Dice 0.585 → 0.643`, **`bleed=0.00%`**. Drop-in **Hybrid `HerculeX + HoloLock Recto-Snap + Voronoi`** hits **`r=0.749, AUC=0.969, CNR=3.38, Dice=0.715`** (`+0.092` vs `HerculeX` fixed `0.623`, **`0.00%` bleed vs `25.77%`**).
-- **Forward-vs-Reversed CT-Layer-Order Control**: reversing depth order collapses `FG-BG` contrast by **`100.2%`** (`PHerc1447 w058`: `0.298 → -0.001, AUC 0.951 → 0.543`) and **`81.9%` / `83.0%`** (`PHerc0841 w00` vs `2.4 µm` key).
+- **Forward-vs-Reversed CT-Layer-Order Control (`HoloLock 0.3.0`)**: reversing depth order collapses `FG-BG` contrast by **`102.2%`** (`PHerc1447 w058` NoSnap: `0.286 → -0.006, AUC 0.941 → 0.505, r 0.636 → 0.002`; Recto-Snap: `70.2%`) and **`79.9%` / `79.6%`** (`PHerc0841 w00` vs `2.4 µm` key).
 
 ![Reader-V3 ink knockout on PHerc1447 w058](docs/figures_v2/ink_knockout_pherc1447_w058.png)
 ![Reader-V3 ink knockout on PHerc0841 w00](docs/figures_v2/ink_knockout_pherc0841_w00.png)

@@ -19,7 +19,9 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+SRC = str(Path(__file__).resolve().parents[1] / "src")
+if SRC not in sys.path:
+    sys.path.append(SRC)
 
 from eval.metrics import compute_cycle_holonomy_defect_rate, compute_same_wrap_violations
 from hololock.tifxyz_io import validate_tifxyz

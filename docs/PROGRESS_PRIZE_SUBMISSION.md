@@ -1,6 +1,7 @@
-# HoloLock 0.3.0 — December 2026 Vesuvius Challenge Progress Prize Submission Draft
+# HoloLock 0.3.1 — December 2026 Vesuvius Challenge Progress Prize Submission Draft
 
 **Project:** HoloLock — Holonomy-Locked Topological Winding, Coupled Multi-Sheet Surface Tracing & Recto-Snapped Rendering for Herculaneum Scrolls  
+**Repository:** [https://github.com/HassamGani/hololock](https://github.com/HassamGani/hololock) (release `v0.3.1`)  
 **License:** MIT  
 **Target:** Vesuvius Challenge — December 2026 Progress Prizes (deadline Dec 31, 2026, 11:59 PM PT)  
 **Primary compatibility:** `ScrollPrize/villa` (`tifxyz` + `spiral-fitting` relative winding pairs), VC3D, `scrollprize/winding_surface_model_v3` (precomputed prediction adapter), pure CPU C++20 `std::thread` core (no GPU required for surface tracing)
