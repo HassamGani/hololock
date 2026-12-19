@@ -28,7 +28,9 @@ def main() -> None:
     p_run.add_argument("--scroll", type=str, default="scroll", help="Scroll identifier")
     p_run.add_argument("--out-dir", type=str, required=True, help="Output directory for VC3D tifxyz sheets & report.json")
     p_run.add_argument("--cell-stride", type=int, default=6)
-    p_run.add_argument("--mesh-step", type=float, default=3.0)
+    p_run.add_argument("--mesh-step", type=float, default=2.5)
+    p_run.add_argument("--min-chart-support", type=int, default=144,
+                       help="Minimum summed planarity per chart, capped at N/256 (0 disables)")
     p_run.add_argument("--d-min", type=float, default=4.5, help="Minimum inter-sheet barrier distance in voxels")
     p_run.add_argument("--half-slab", type=float, default=5.0, help="Max slab half-width in voxels before Voronoi clamp")
     p_run.add_argument("--no-mps", action="store_true", help=argparse.SUPPRESS)
@@ -55,8 +57,8 @@ def main() -> None:
     out = Path(args.out_dir)
     if not np.isfinite([args.mesh_step, args.d_min, args.half_slab]).all():
         parser.error("Geometry must be finite")
-    if args.cell_stride < 1 or args.mesh_step <= 0 or args.d_min < 0 or args.half_slab <= 0:
-        parser.error("Invalid stride, spacing, barrier distance or slab width")
+    if args.min_chart_support < 0 or args.cell_stride < 1 or args.mesh_step <= 0 or args.d_min < 0 or args.half_slab <= 0:
+        parser.error("Invalid chart support, stride, spacing, barrier distance or slab width")
     if args.input_npz:
         if not args.meta_json:
             parser.error("--input-npz requires --meta-json")
@@ -100,6 +102,7 @@ def main() -> None:
         lo_xyz=lo,
         cell_stride=args.cell_stride,
         mesh_step_vx=args.mesh_step,
+        min_chart_support=args.min_chart_support,
         d_min_vx=args.d_min,
         half_slab_vx=args.half_slab,
         export_tifxyz_dir=out / "tifxyz",

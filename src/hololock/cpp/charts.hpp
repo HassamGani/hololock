@@ -1,5 +1,7 @@
 #pragma once
 
+#include "graph.hpp"
+
 #include <pybind11/numpy.h>
 #include <algorithm>
 #include <array>
@@ -11,6 +13,48 @@
 namespace charts {
 namespace py = pybind11;
 template<class T> using Array = py::array_t<T, py::array::c_style | py::array::forcecast>;
+
+inline auto seam_pairs(Array<float> pos, Array<float> normals, Array<int> chart, Array<int> winding) {
+    const auto p = graph::vectors(pos), n = graph::vectors(normals);
+    const int count = int(p.size());
+    if (n.size() != p.size() || chart.ndim()!=1 || winding.ndim()!=1 ||
+        chart.size()!=count || winding.size()!=count)
+        throw py::value_error("Invalid seam arrays");
+    const int *c = chart.data(), *w = winding.data();
+    std::vector<int> order;
+    std::vector<std::array<int, 2>> conflicts, near;
+    for (int i=0; i<count; ++i)
+        if (c[i]>=0) order.push_back(i);
+    std::sort(order.begin(), order.end(), [&](int i, int j) {
+        return std::tie(w[i],p[i].z,i) < std::tie(w[j],p[j].z,j);
+    });
+    for (size_t l=0; l<order.size(); ++l) {
+        const int i = order[l];
+        for (size_t r=l+1; r<order.size(); ++r) {
+            const int j = order[r];
+            if (w[j]!=w[i] || p[j].z-p[i].z>28) break;
+            if (c[i]==c[j]) continue;
+            auto d = p[j]-p[i];
+            float d2 = d.norm2();
+            if (d2>28*28) continue;
+            float radial = std::max(std::abs(d.dot(n[i])),std::abs(d.dot(n[j])));
+            if ((radial>3.5f && radial*radial>.55f*d2) || d2<4)
+                conflicts.push_back({i,j});
+            else if (d2<=18*18 && n[i].dot(n[j])>.93f)
+                near.push_back({i,j});
+        }
+    }
+    auto pairs = [](const auto& rows) {
+        Array<int> result({2, int(rows.size())});
+        auto a = result.template mutable_unchecked<2>();
+        for (size_t i=0; i<rows.size(); ++i) {
+            a(0,i) = rows[i][0];
+            a(1,i) = rows[i][1];
+        }
+        return result;
+    };
+    return py::make_tuple(pairs(conflicts), pairs(near));
+}
 
 inline auto partition(Array<float> pos, Array<float> normals, Array<int> sid,
                       Array<int> u, Array<int> v, Array<float> weights,
@@ -104,5 +148,6 @@ inline auto partition(Array<float> pos, Array<float> normals, Array<int> sid,
 }
 }
 inline void bind_charts(pybind11::module_& m) {
+    m.def("seam_pairs", &charts::seam_pairs);
     m.def("partition_charts", &charts::partition);
 }

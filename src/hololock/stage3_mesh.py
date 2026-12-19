@@ -35,6 +35,7 @@ def _parameterize_sheet_to_grid(
     lo_xyz: np.ndarray,
     step_vx: float = 4.0,
     bridge_holes: bool = True,
+    support=None,
 ) -> dict[str, Any] | None:
     """Isometrically project a single jump-free sheet onto a regular (u=arc_theta, v=z) tifxyz grid."""
     if len(s_pos) < 16:
@@ -141,11 +142,10 @@ def _parameterize_sheet_to_grid(
     uu, vv = np.meshgrid(gu, gv)
     q_uv = np.stack([uu.ravel(), vv.ravel()], axis=1)
 
-    # Note: Shepard interpolation over surfels spaced ~6 vx apart onto a finer mesh_step_vx=3.0 grid
-    # gives crisp continuous sheets with minimal quantization error!
     max_dist_direct = max(step_vx * 2.3, 12.0 if bridge_holes else 7.2)
+    search = max(max_dist_direct, 20.) if support is not None else max_dist_direct
     k_nn = min(6, len(s_pos))
-    dists, idxs = uv_tree.query(q_uv, k=k_nn, distance_upper_bound=max_dist_direct)
+    dists, idxs = uv_tree.query(q_uv, k=k_nn, distance_upper_bound=search)
     if k_nn == 1:
         dists = dists[:, None]
         idxs = idxs[:, None]
@@ -161,7 +161,8 @@ def _parameterize_sheet_to_grid(
         fin = np.isfinite(dv)
         sig = max(step_vx * 1.1, 3.0)
         wt = np.where(fin, np.exp(-0.5 * (np.where(fin, dv, 0.0) / sig) ** 2), 0.0)
-        wsum = wt.sum(axis=1, keepdims=True) + 1e-9
+        wsum = wt.sum(axis=1, keepdims=True)
+        wsum = wsum.clip(min=1e-20) if bridge_holes else wsum + 1e-9
         jv_safe = np.where(fin, jv, 0)
         xyz_flat[iv] = np.sum(wt[..., None] * s_pos[jv_safe], axis=1) / wsum
         navg = np.sum(wt[..., None] * s_nrm[jv_safe], axis=1) / wsum
@@ -183,6 +184,23 @@ def _parameterize_sheet_to_grid(
     xyz = xyz_flat.reshape(H, W, 3)
     nrm = nrm_flat.reshape(H, W, 3)
     valid = valid_flat.reshape(H, W)
+
+    if support is not None:
+        extra = valid & (dists[:, 0].reshape(H, W) > max_dist_direct)
+        if extra.any():
+            q, nv = xyz[extra], nrm[extra]
+            ridge = hololock_core.sample_rays(support["ct_smooth"], q, nv, [[-3, 0, 3]])
+            mask = hololock_core.sample_rays(support["prob"], q, nv, [[-1, 0, 1]])
+            good = (mask.max(1) > .18) & (ridge[:, 1] > .5 * (ridge[:, 0] + ridge[:, 2]))
+            valid[extra] = good
+            valid = ndimage.binary_propagation(valid & ~extra, mask=valid)
+        bounds = np.array(support["prob"].shape[::-1]) - 1
+        valid &= ((xyz >= -step_vx / 2) & (xyz <= bounds + step_vx / 2)).all(axis=2)
+        labels, pieces = ndimage.label(valid)
+        if pieces > 1:
+            valid = labels == (np.bincount(labels.ravel())[1:].argmax() + 1)
+        xyz[~valid] = -1
+        nrm[~valid] = 0
 
     # Smooth hole bridging: ONLY fill small interior holes (<= 36 px = tiny cracks/dropouts)
     # via harmonic diffusion from valid boundary neighbors, keeping exterior silhouette exact!
@@ -225,7 +243,7 @@ def _parameterize_sheet_to_grid(
                 valid = cur_m
 
     # Keep track of originally observed vs bridged nodes
-    orig_valid = valid_flat.reshape(H, W)
+    orig_valid = valid_flat.reshape(H, W) & valid
     return {
         "xyz": xyz,
         "nrm": nrm,
@@ -290,7 +308,8 @@ def optimize_coupled_sheets(
     for sid in unique_sids:
         ms = sheet_id == sid
         g = _parameterize_sheet_to_grid(
-            pos[ms], nrm[ms], umb, lo, step_vx=step_vx, bridge_holes=use_coupled_opt
+            pos[ms], nrm[ms], umb, lo, step_vx=step_vx, bridge_holes=use_coupled_opt,
+            support=features if use_coupled_opt and use_ct_refine else None,
         )
         if g is None or int(g["valid"].sum()) < 16:
             continue
@@ -344,7 +363,8 @@ def optimize_coupled_sheets(
     peak_val = prof.max(axis=1)
     if use_ct_refine:
         # CT carries the local ridge even where the binary mask is flat.
-        prof += 3.0 * hololock_core.sample_rays(features["ct_smooth"], pts, nv, ts[None, :])
+        ct_profile = hololock_core.sample_rays(features["ct_smooth"], pts, nv, ts[None, :])
+        prof += 8.0 * ct_profile
     best_i = np.argmax(prof, axis=1)
     t_peak = ts[best_i].copy()
     # Sub-voxel parabolic refinement
@@ -358,6 +378,9 @@ def optimize_coupled_sheets(
         sh = np.divide(0.5 * (ym - yp), denom, out=np.zeros_like(denom), where=np.abs(denom) > 1e-4)
         t_peak[im] += np.clip(sh, -0.5, 0.5) * (ts[1] - ts[0])
     t_peak[np.ptp(prof, axis=1) < 1e-6] = 0.0
+    if use_ct_refine:
+        contrast = np.ptp(ct_profile, axis=1)
+        t_peak -= np.clip(2.0 * (contrast - .12), 0, .5)
     # Bridged hole nodes have low data weight so smoothness dominates!
     conf = np.where(obs, np.clip(peak_val, 0.05, 1.0), 0.05).astype(np.float32)
     ea = np.concatenate(edges_a)

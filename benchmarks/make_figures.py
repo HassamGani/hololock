@@ -223,6 +223,10 @@ def make_ablation_chart(all_metrics: list[dict]) -> None:
     metrics_by = {(m["scroll"], m["method"]): m for m in all_metrics}
     variants = [
         ("HoloLock", "Full HoloLock", "#1f8a52"),
+        ("Abl_no_Stitching", "w/o Stitches", "#11778a"),
+        ("Abl_no_PrecisionCuts", "w/o Precision Cuts", "#31638b"),
+        ("Abl_no_SupportFloor", "w/o Support Floor", "#2c7bba"),
+        ("Abl_step_3vx", "3 vx Step", "#945274"),
         ("Abl_no_ChartPartition", "w/o Chart\nPartition", "#20639b"),
         ("Abl_no_CT_refine", "w/o CT Peak\nRefinement", "#985db2"),
         ("Abl_no_CT_enhance", "w/o CT Hessian\nEnhance", "#5b8fa8"),
@@ -235,7 +239,7 @@ def make_ablation_chart(all_metrics: list[dict]) -> None:
     if len(present) < 3:
         return
 
-    fig, axes = plt.subplots(1, 4, figsize=(19, 5.2), dpi=150)
+    fig, axes = plt.subplots(1, 4, figsize=(23, 6.1), dpi=150)
     panels = [
         ("sheet_jump_rate", "Sheet-Jump Rate (%) ↓", 100.0),
         ("gt_recall_2vx", "GT Recall @ 2 vx (%) ↑", 100.0),
@@ -251,7 +255,7 @@ def make_ablation_chart(all_metrics: list[dict]) -> None:
             h = b.get_height()
             ax.text(b.get_x() + b.get_width() / 2, h, f"{h:.2f}", ha="center", va="bottom", fontsize=7.5, fontweight="bold")
         ax.set_xticks(x)
-        ax.set_xticklabels([lbl for _, lbl, _ in present], fontsize=7.3, rotation=35, ha="right")
+        ax.set_xticklabels([lbl for _, lbl, _ in present], fontsize=7.3, rotation=55, ha="right")
         ax.set_title(title, fontsize=10.5, fontweight="bold")
         ax.grid(axis="y", alpha=0.28, linestyle="--")
         ax.set_axisbelow(True)

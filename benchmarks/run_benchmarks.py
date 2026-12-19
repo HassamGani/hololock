@@ -12,6 +12,7 @@ for variable in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "
     os.environ[variable] = "1"
 
 import numpy as np
+from scipy.ndimage import label
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -26,8 +27,7 @@ from hololock.tifxyz_io import validate_tifxyz
 SCROLLS = ["PHerc0125", "PHerc0800", "PHerc1203", "PHerc0358"]
 
 
-def load_scroll(name: str):
-    cache = ROOT / "data" / "cache"
+def load_scroll(name: str, cache=ROOT / "data" / "cache"):
     d = np.load(cache / f"{name}.npz")
     ct, m7 = d["ct"], d["m7"]
     meta = json.loads((cache / f"{name}_meta.json").read_text())
@@ -97,6 +97,14 @@ def main() -> None:
             ),
         ]
         if run_ablations:
+            for tag, options in [
+                ("Abl_no_Stitching", dict(use_stitching=False)),
+                ("Abl_no_PrecisionCuts", dict(use_precision_cuts=False)),
+                ("Abl_no_SupportFloor", dict(min_chart_support=0)),
+                ("Abl_step_3vx", dict(mesh_step_vx=3.0)),
+            ]:
+                configs.append((tag, lambda tag=tag, options=options: run_hololock(
+                    sc, ct, m7, umb, lo, cell_stride=6, method_name=tag, **options)))
             configs.extend(
                 [
                     (
@@ -154,9 +162,12 @@ def main() -> None:
         vis_save = {}
         for tag, fn in configs:
             res = fn()
-            if tag == "HoloLock":
+            if tag not in ("A", "B"):
                 if not np.array_equal(res.winding[res.edge_v] - res.winding[res.edge_u], res.edge_k):
                     raise ValueError(f"{sc} inconsistent winding")
+            if tag == "HoloLock":
+                if any(label(g["valid"])[1] != 1 for g in res.grids):
+                    raise ValueError(f"{sc} disconnected mesh")
             metrics = evaluate_result(res, gt_pts, gt_pid, gt_wids, n_wraps, v_um)
             all_metrics.append(metrics)
             print(" ", summarize_row(metrics))

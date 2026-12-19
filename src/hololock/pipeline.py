@@ -23,7 +23,7 @@ def run_hololock(
     lo_xyz: np.ndarray,
     cell_stride: int = 6,
     link_radius: float = 9.8,
-    mesh_step_vx: float = 3.0,
+    mesh_step_vx: float = 2.5,
     prob_thresh: float = 0.24,
     min_sheet_surfels: int = 16,
     half_slab_vx: float = 5.0,
@@ -41,6 +41,9 @@ def run_hololock(
     use_mps: bool = True,
     use_chart_partition=True,
     use_ct_refine=True,
+    use_precision_cuts=True,
+    use_stitching=True,
+    min_chart_support=144,
 ) -> SheetResult:
     t0 = time.perf_counter()
 
@@ -84,6 +87,10 @@ def run_hololock(
         min_sheet_surfels=min_sheet_surfels,
         consolidation_merge=consolidation_merge,
         use_chart_partition=use_chart_partition,
+        features=features,
+        use_precision_cuts=use_precision_cuts,
+        use_stitching=use_stitching,
+        min_chart_support=min_chart_support,
     )
     s2_time = time.perf_counter() - t2
 

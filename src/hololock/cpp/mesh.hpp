@@ -149,9 +149,9 @@ inline py::tuple optimize(
             violations += (cur[v[j]] - cur[u[j]]).dot(n[u[j]]) < d_min - 0.2f;
 
         auto clip = [&](Point pt) {
-            return Point{std::min(std::max(1.f, pt.x), shape[2]-2.f),
-                         std::min(std::max(1.f, pt.y), shape[1]-2.f),
-                         std::min(std::max(1.f, pt.z), shape[0]-2.f)};
+            return Point{std::clamp(pt.x, 0.f, shape[2]-1.f),
+                         std::clamp(pt.y, 0.f, shape[1]-1.f),
+                         std::clamp(pt.z, 0.f, shape[0]-1.f)};
         };
         std::vector<std::array<Adam,3>> moments(count);
         for (int i = 0; i < count; ++i) p[i] = cur[i] = clip(cur[i]);
@@ -159,10 +159,10 @@ inline py::tuple optimize(
             const int lo = offsets[s], hi = offsets[s+1];
             const int start = edge_offsets[s], end = edge_offsets[s+1];
             if (hi-lo < 24 || start == end) return;
-            const float length_scale = 7.f / (end - start);
+            const float length_scale = 15.f / (end - start);
             const float anchor_scale = 1.f / (hi - lo);
-            for (int iter = 1; iter <= 48; ++iter) {
-                const Step update(iter, 0.16f);
+            for (int iter = 1; iter <= 64; ++iter) {
+                const Step update(iter, 0.13f);
                 for (int i = lo; i < hi; ++i) {
                     const Point d = cur[i] - p[i];
                     grad[i] = (n[i] * (24.f * d.dot(n[i])) + d * 0.36f) * anchor_scale;

@@ -2,16 +2,17 @@
 
 HoloLock traces papyrus sheets through Herculaneum CT volumes. It combines CT ridges with binary `m7` surface masks, separates touching wraps using winding constraints, and exports VC3D `tifxyz` meshes. The MIT-licensed package runs on CPU with Python and C++20.
 
-Across four 384 × 384 × 192 crops, HoloLock 0.2 averaged **6.53 seconds per crop** including 40 mesh exports, a **4.78× speedup** over Phase 1 on an M4 Max. The four crops contain 110 ATLAS-15k patches grouped into 91 wraps. All runs used the same parameters.
+On four 384 × 384 × 192 development crops, Wave B reduced mean sheet jump from 2.13% to **1.00%** and mean piece count from 135.25 to **54.50**. Each full run exported 40 meshes. The four crops contain 110 ATLAS-15k patches grouped into 91 wraps. All scrolls use the same parameters.
 
-| Method | Median error (vx) ↓ | R@2 ↑ | R@4 ↑ | Sheet jump ↓ | Same-wrap violations ↓ | Jump-free area ↑ | Time ↓ |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| A · GrowPatch | 6.22 | 15.54% | 37.47% | 54.68% | 72.45% | 0.30 cm² | 2.03 s |
-| B · HerculeX-style | 6.16 | 19.81% | 42.37% | 44.59% | 62.47% | 0.33 cm² | 2.27 s |
-| HoloLock Phase 1 | 2.08 | 51.74% | 78.99% | 4.12% | 12.35% | 0.90 cm² | 31.25 s |
-| **HoloLock 0.2** | **1.78** | **62.68%** | **84.54%** | **2.13%** | **0.06%** | **1.01 cm²** | **6.53 s** |
+| Method | Pieces | Median vx | R@2 | R@4 | Sheet jump | Same-wrap violations | Jump-free cm² | Time |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| A · GrowPatch | 42.75 | 6.221 | 15.54% | 37.47% | 54.68% | 72.447% | 0.301 | 2.007 s |
+| B · HerculeX-style | 53.50 | 6.164 | 19.81% | 42.37% | 44.59% | 62.468% | 0.329 | 1.880 s |
+| 5249bef | 81.75 | 2.076 | 51.74% | 78.99% | 4.12% | 12.350% | 0.896 | 31.253 s |
+| b4c006c | 135.25 | 1.776 | 62.68% | 84.54% | 2.13% | 0.060% | 1.009 | 6.532 s |
+| **Wave B** | 54.50 | 1.722 | 65.36% | 80.74% | 1.00% | 0.024% | 0.957 | 5.559 s |
 
-The baseline reruns benefit from the same native kernels and skip disk export. HoloLock retained zero measured holonomy defects and zero measured slab bleed. Splitting overlapping sheets increased the number of pieces and reduced the mean largest jump-free sheet from 0.076 to 0.068 cm². See [per-scroll results, stage profiles, all seven ablations and export checks](BENCHMARKS.md) and [raw measurements](benchmarks/results.json).
+The lower piece count comes largely from filtering uncertain fragments. Mean active surfels fell from 53,232 to 48,442. The largest jump-free area averaged 0.0680 cm². The new 2.5-voxel grid improves nearest-vertex recall. At the earlier 3-voxel spacing, Wave B measured 61.75% R@2. See [individual results, held-out checks, eleven ablations and the export audit](BENCHMARKS.md) and [raw measurements](benchmarks/results.json).
 
 ## Installation
 
@@ -43,7 +44,7 @@ hololock trace --input-npz data/cache/PHerc0800.npz \
 hololock validate-tifxyz outputs/run_pherc0800/tifxyz
 ```
 
-The CLI writes a timing report and up to 40 of the largest grids. Each directory contains `x.tif`, `y.tif`, `z.tif`, `winding.tif` and `meta.json`. The Python API `hololock.pipeline.run_hololock` returns all grids and the winding graph.
+The CLI defaults to `--mesh-step 2.5`. Use `--mesh-step 3` for the previous spacing or `--min-chart-support 0` to disable the planarity filter and recover smaller fragments. The CLI writes a timing report and up to 40 of the largest grids. Each directory contains `x.tif`, `y.tif`, `z.tif`, `winding.tif` and `meta.json`. The Python API `hololock.pipeline.run_hololock` returns all grids and the winding graph.
 
 ## Reproduce the benchmark
 
@@ -54,6 +55,13 @@ python src/hololock/fetch_data.py
 python benchmarks/run_benchmarks.py --output-dir /tmp/hololock-run
 hololock validate-tifxyz /tmp/hololock-run/tifxyz
 python benchmarks/make_figures.py --results-dir /tmp/hololock-run
+```
+
+The two held-out crops have a separate fetch and scoring command. Use a fresh directory outside the checkout. The selector reads only the annotation index to choose the crop centers.
+
+```bash
+python benchmarks/holdout.py --output-dir /tmp/hololock-heldout --fetch
+python benchmarks/holdout.py --output-dir /tmp/hololock-heldout
 ```
 
 ### Trace Any Public Vesuvius S3 OME-Zarr Subvolume
@@ -76,8 +84,9 @@ hololock validate-tifxyz outputs/run_pherc0125/tifxyz
 
 1. **Crest detection.** Separable Gaussian filters and analytic 3 × 3 eigensolves produce multiscale Hessian sheetness, structure tensors and junction risk. A normal profile refines each crest before spatial deduplication.
 2. **Winding and sheet separation.** A spatial index finds tangent and outward ray links. A Hodge solve scores winding residuals. The cycle locker enumerates triangles and mixed quadrilaterals once and updates defect counts as edges fall away. Dinic cuts separate overlapping patches and optimize integer windings. Every retained link agrees with the winding difference. A constrained maximum-weight forest uses uncut links to form mesh charts, rejecting overlapping layers and excessive normal dispersion.
-3. **Mesh optimization.** Cylindrical or PCA coordinates define a regular grid. Tangent correction compensates for asymmetric interpolation near gaps. The solver fits peaks in the combined CT and probability profile while balancing fiber-aligned smoothness, edge lengths and a soft inter-sheet barrier. Tangential relaxation brings 92.96% of grid edges within 10% of their target length.
-4. **Rendering.** Each slab is clipped by projected clearance and by the normal-ray bisectors of nearby vertices from other grids, including sub-voxel gaps. The renderer combines a center-weighted mean and upper quartile of CT samples.
+3. **Chart stitching and cuts.** Two spaced links must agree on winding, tangent geometry, fiber axes and CT ridge support. The solver propagates layer conflicts after each merge. High-risk regions grow from coherent cores. The planarity filter removes small unreliable regions and the solver recovers nearby points inside the original unstitched charts.
+4. **Mesh optimization.** Cylindrical or PCA coordinates define a regular grid. Tangent correction compensates for asymmetric interpolation near gaps. The solver fits peaks in the combined CT and probability profile while balancing fiber-aligned smoothness, edge lengths and a soft inter-sheet barrier. Tangential relaxation brings 97.75% of grid edges within 10% of their target length.
+5. **Rendering.** Each slab is clipped by projected clearance and by the normal-ray bisectors of nearby vertices from other grids, including sub-voxel gaps. The renderer combines a center-weighted mean and upper quartile of CT samples.
 
 ## Side-by-Side Visual Comparisons
 
