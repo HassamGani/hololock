@@ -35,12 +35,17 @@ def write_tifxyz(
     step_vx : nominal spacing in voxels between neighboring grid vertices
     """
     out = Path(out_dir)
-    out.mkdir(parents=True, exist_ok=True)
     xyz = np.asarray(xyz, dtype=np.float32)
-    valid = np.asarray(valid, dtype=bool) & np.all(np.isfinite(xyz), axis=-1) & (xyz[..., 2] > 0.0)
     if xyz.ndim != 3 or xyz.shape[2] != 3:
         raise ValueError(f"Expected (H, W, 3) xyz grid, got {xyz.shape}")
 
+    if np.shape(valid) != xyz.shape[:2] or not np.isfinite(step_vx) or step_vx <= 0:
+        raise ValueError("Expected a matching mask and positive finite vertex spacing")
+    valid = np.asarray(valid, dtype=bool) & np.all(np.isfinite(xyz), axis=-1) & (xyz[..., 2] > 0.0)
+    for key, channel in (extra_channels or {}).items():
+        if key in ("x", "y", "z") or Path(key).name != key or np.shape(channel) != valid.shape:
+            raise ValueError(f"Invalid extra channel {key!r}")
+    out.mkdir(parents=True, exist_ok=True)
     x = np.where(valid, xyz[..., 0], np.float32(-1.0)).astype(np.float32)
     y = np.where(valid, xyz[..., 1], np.float32(-1.0)).astype(np.float32)
     z = np.where(valid, xyz[..., 2], np.float32(-1.0)).astype(np.float32)
@@ -78,7 +83,7 @@ def write_tifxyz(
         "valid_nodes": int(valid.sum()),
     }
     if metadata:
-        meta.update(metadata)
+        meta = {**metadata, **meta}
     (out / "meta.json").write_text(json.dumps(meta, indent=2))
     return out
 
@@ -90,18 +95,20 @@ def read_tifxyz(path: str | Path) -> tuple[np.ndarray, np.ndarray, dict[str, Any
     if meta.get("format") != "tifxyz":
         raise ValueError(f"Invalid format in {p}/meta.json: {meta.get('format')}")
     scale = meta.get("scale")
-    if not isinstance(scale, list) or len(scale) != 2 or scale[0] <= 0 or scale[1] <= 0:
+    if not isinstance(scale, list) or len(scale) != 2 or not all(
+        isinstance(v, (int, float)) and np.isfinite(v) and v > 0 for v in scale
+    ):
         raise ValueError(f"Invalid scale in {p}/meta.json: {scale}")
 
-    x = tifffile.imread(p / "x.tif").astype(np.float32)
-    y = tifffile.imread(p / "y.tif").astype(np.float32)
-    z = tifffile.imread(p / "z.tif").astype(np.float32)
+    x, y, z = (tifffile.imread(p / f"{key}.tif") for key in "xyz")
+    if any(a.dtype != np.float32 or not np.isfinite(a).all() for a in (x, y, z)):
+        raise ValueError(f"Expected finite float32 coordinates in {p}")
     if not (x.shape == y.shape == z.shape and x.ndim == 2):
         raise ValueError(f"Mismatched TIFF shapes in {p}: {x.shape}, {y.shape}, {z.shape}")
 
     xyz = np.stack([x, y, z], axis=-1)
     # VC3D load-time rule: points with Z <= 0 are invalid
-    valid = (z > 0.0) & np.all(np.isfinite(xyz), axis=-1)
+    valid = z > 0.0
     mask_path = p / "mask.tif"
     if mask_path.exists():
         mask = tifffile.imread(mask_path)
@@ -115,7 +122,18 @@ def read_tifxyz(path: str | Path) -> tuple[np.ndarray, np.ndarray, dict[str, Any
 
 def validate_tifxyz(path: str | Path) -> dict[str, Any]:
     """Strict integrity and isometric quality audit for one tifxyz directory."""
-    xyz, valid, meta = read_tifxyz(path)
+    try:
+        xyz, valid, meta = read_tifxyz(path)
+        if "shape_hw" in meta and meta["shape_hw"] != list(valid.shape):
+            raise ValueError("Shape does not match metadata")
+        if "valid_nodes" in meta and meta["valid_nodes"] != int(valid.sum()):
+            raise ValueError("Node count does not match metadata")
+        if "winding" in meta:
+            w = tifffile.imread(Path(path) / "winding.tif")
+            if w.shape != valid.shape or not np.all(w[valid] == meta["winding"]):
+                raise ValueError("Invalid winding channel")
+    except (ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
+        return {"ok": False, "reason": str(exc)}
     sx, sy = float(meta["scale"][0]), float(meta["scale"][1])
     step_u = 1.0 / sx
     step_v = 1.0 / sy

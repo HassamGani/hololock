@@ -8,8 +8,6 @@ from pathlib import Path
 
 import numpy as np
 
-from .fetch_data import fetch_umbilicus, fetch_zarr_crop
-from .pipeline import run_hololock
 from .tifxyz_io import validate_tifxyz
 
 
@@ -33,7 +31,7 @@ def main() -> None:
     p_run.add_argument("--mesh-step", type=float, default=3.0)
     p_run.add_argument("--d-min", type=float, default=4.5, help="Minimum inter-sheet barrier distance in voxels")
     p_run.add_argument("--half-slab", type=float, default=5.0, help="Max slab half-width in voxels before Voronoi clamp")
-    p_run.add_argument("--no-mps", action="store_true", help="Disable Apple MPS GPU acceleration")
+    p_run.add_argument("--no-mps", action="store_true", help=argparse.SUPPRESS)
 
     p_val = sub.add_parser("validate-tifxyz", help="Audit VC3D-format tifxyz directory integrity")
     p_val.add_argument("path", type=str, help="Path to a tifxyz directory or parent folder")
@@ -42,23 +40,28 @@ def main() -> None:
 
     if args.cmd == "validate-tifxyz":
         target = Path(args.path)
-        dirs = [target] if (target / "meta.json").exists() else sorted(d for d in target.iterdir() if (d / "meta.json").exists())
+        dirs = sorted({f.parent for key in ("meta.json", "z.tif") for f in target.rglob(key)})
         reports = {}
         ok_cnt = 0
         for d in dirs:
             r = validate_tifxyz(d)
-            reports[d.name] = r
+            reports[str(d.relative_to(target)) if d != target else target.name] = r
             ok_cnt += int(r["ok"])
         print(json.dumps({"valid_count": ok_cnt, "total": len(dirs), "sheets": reports}, indent=2))
-        if ok_cnt != len(dirs):
+        if not dirs or ok_cnt != len(dirs):
             raise SystemExit(1)
         return
 
     out = Path(args.out_dir)
-    out.mkdir(parents=True, exist_ok=True)
+    if not np.isfinite([args.mesh_step, args.d_min, args.half_slab]).all():
+        parser.error("Geometry must be finite")
+    if args.cell_stride < 1 or args.mesh_step <= 0 or args.d_min < 0 or args.half_slab <= 0:
+        parser.error("Invalid stride, spacing, barrier distance or slab width")
     if args.input_npz:
-        data = np.load(args.input_npz)
-        ct, m7 = data["ct"], data["m7"]
+        if not args.meta_json:
+            parser.error("--input-npz requires --meta-json")
+        with np.load(args.input_npz) as data:
+            ct, m7 = data["ct"], data["m7"]
         meta = json.loads(Path(args.meta_json).read_text())
         umb = np.array(meta["umbilicus_data"]["local_xy_at_z"], dtype=np.float64)
         lo = np.array(meta["lo_xyz"], dtype=np.float32)
@@ -66,6 +69,10 @@ def main() -> None:
     else:
         if not (args.ct_zarr and args.m7_zarr and args.umbilicus and args.centre_xyz):
             parser.error("Provide either --input-npz + --meta-json OR --ct-zarr + --m7-zarr + --umbilicus + --centre-xyz")
+        try:
+            from .fetch_data import fetch_umbilicus, fetch_zarr_crop
+        except ImportError:
+            parser.error("Install hololock[fetch] for S3 tracing")
         cx, cy, cz = args.centre_xyz
         sx, sy, sz = args.size_xyz
         lo = np.array([cx - sx // 2, cy - sy // 2, cz - sz // 2], dtype=np.float32)
@@ -78,6 +85,13 @@ def main() -> None:
         umb = np.array(umb_d["local_xy_at_z"], dtype=np.float64)
         scroll = args.scroll
 
+    if not scroll or Path(scroll).name != scroll:
+        parser.error("Expected a scroll name without path components")
+    if ct.ndim != 3 or not ct.size or ct.shape != m7.shape or umb.shape != (len(ct), 2) or lo.shape != (3,):
+        parser.error("Expected matching 3D volumes, one umbilicus point per slice and a 3D origin")
+    from .pipeline import run_hololock
+
+    out.mkdir(parents=True, exist_ok=True)
     res = run_hololock(
         scroll=scroll,
         ct=ct,

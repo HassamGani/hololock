@@ -1,17 +1,4 @@
-"""Stage 1: Fiber-Aware Anisotropic Crest, Recto Enhancement & Y-Junction Detection.
-
-Uses PyTorch-MPS (3D separable Gaussian derivatives + batched 3x3 eigh on GPU) when
-available, falling back cleanly to CPU/NumPy (<= 4 threads).
-
-Outputs:
-- `prob`: fused recto surface probability combining m7 + CT Hessian plate-sheetness
-- `ct_sheet`: pure CT multi-scale plate-sheetness score in [0, 1]
-- `normal`: (Z, Y, X, 3) outward-oriented unit sheet normals (away from umbilicus)
-- `fiber`: (Z, Y, X, 3) local in-sheet papyrus fiber direction estimate
-- `fiber_coh`: (Z, Y, X) fiber orientation coherence in [0, 1]
-- `planarity`: (Z, Y, X) structure-tensor planarity in [0, 1] (drops at Y-junctions)
-- `junction_risk`: (Z, Y, X) calibrated Y-junction / touching-wrap merger risk in [0, 1]
-"""
+"""Stage 1: multi-scale CT plate detection, fiber tensors and crest extraction."""
 
 from __future__ import annotations
 
@@ -19,86 +6,66 @@ import math
 from typing import Any
 
 import numpy as np
-import torch
-import torch.nn.functional as F
+from scipy.ndimage import uniform_filter
 
-torch.set_num_threads(4)
-
-
-def _get_device() -> torch.device:
-    if torch.backends.mps.is_available():
-        return torch.device("mps")
-    return torch.device("cpu")
+from . import hololock_core
+from .hololock_core import crest_convolve as _conv
 
 
-def _gauss_kernel_1d(sigma: float, order: int = 0, device: torch.device | None = None) -> torch.Tensor:
-    radius = max(1, int(math.ceil(3.0 * sigma)))
-    x = torch.arange(-radius, radius + 1, dtype=torch.float32, device=device)
-    g = torch.exp(-0.5 * (x / sigma) ** 2)
-    g = g / g.sum()
-    if order == 0:
-        return g
+def _gauss(sigma, order=0):
+    radius = int(math.ceil(3.0 * sigma))
+    x = np.arange(-radius, radius + 1, dtype=np.float32)
+    g = np.exp(-0.5 * (x / sigma) ** 2)
+    g /= g.sum()
     if order == 1:
         return -(x / (sigma * sigma)) * g
     if order == 2:
         return ((x * x) / (sigma**4) - 1.0 / (sigma * sigma)) * g
-    raise ValueError(f"Unsupported derivative order: {order}")
+    return g
 
 
-def _sep_conv3d(vol: torch.Tensor, kz: torch.Tensor, ky: torch.Tensor, kx: torch.Tensor) -> torch.Tensor:
-    # vol: (1, 1, Z, Y, X)
-    pz, py, px = len(kz) // 2, len(ky) // 2, len(kx) // 2
-    x = F.pad(vol, (px, px, py, py, pz, pz), mode="replicate")
-    x = F.conv3d(x, kz.view(1, 1, -1, 1, 1))
-    x = F.conv3d(x, ky.view(1, 1, 1, -1, 1))
-    x = F.conv3d(x, kx.view(1, 1, 1, 1, -1))
-    return x
+def _smooth(vol, g):
+    return _conv(_conv(_conv(vol, g, 0), g, 1), g, 2)
 
 
-def _sep_smooth3d(vol: torch.Tensor, sigma: float) -> torch.Tensor:
-    k = _gauss_kernel_1d(sigma, 0, device=vol.device)
-    return _sep_conv3d(vol, k, k, k)
+def _hessian(vol, sigma):
+    g, d, dd = [_gauss(sigma, order) for order in range(3)]
+    z = _conv(vol, g, 0)
+    zy = _conv(z, g, 1)
+    dz = _conv(vol, d, 0)
+    return (
+        _conv(zy, dd, 2),
+        _conv(_conv(z, dd, 1), g, 2),
+        _conv(_conv(_conv(vol, dd, 0), g, 1), g, 2),
+        _conv(_conv(z, d, 1), d, 2),
+        _conv(_conv(dz, g, 1), d, 2),
+        _conv(_conv(dz, d, 1), g, 2),
+    )
 
 
-def _sym3x3_eigh_chunks(
-    a00: torch.Tensor,
-    a01: torch.Tensor,
-    a02: torch.Tensor,
-    a11: torch.Tensor,
-    a12: torch.Tensor,
-    a22: torch.Tensor,
-    chunk_size: int = 262144,
-) -> tuple[torch.Tensor, torch.Tensor]:
-    """Compute eigenvalues/eigenvectors of symmetric 3x3 field in bounded-VRAM chunks.
+def _structure(vol, sigma, rho):
+    g, d = _gauss(sigma), _gauss(sigma, 1)
+    z = _conv(vol, g, 0)
+    gx = _conv(_conv(z, g, 1), d, 2)
+    gy = _conv(_conv(z, d, 1), g, 2)
+    gz = _conv(_conv(_conv(vol, d, 0), g, 1), g, 2)
+    del z
+    kernel = _gauss(rho)
+    return tuple(_smooth(a * b, kernel) for a, b in (
+        (gx, gx), (gy, gy), (gz, gz), (gx, gy), (gx, gz), (gy, gz)
+    ))
 
-    Note: `torch.linalg.eigh` runs super fast on CPU for small batched 3x3 or MPS;
-    we test MPS and gracefully move only 3x3 solve to CPU if unsupported on an op version.
-    """
-    shape = a00.shape
-    n = a00.numel()
-    flat = [t.reshape(-1) for t in (a00, a01, a02, a11, a12, a22)]
-    evals_out = torch.empty((n, 3), dtype=torch.float32, device="cpu")
-    evecs_out = torch.empty((n, 3, 3), dtype=torch.float32, device="cpu")
 
-    # Note: torch.linalg.eigh on MPS can fall back or be slower than float32 Accelerate CPU;
-    # run in bounded chunks directly on CPU with 4 threads for deterministic numerical precision.
-    f_cpu = [t.detach().to("cpu", dtype=torch.float32) for t in flat]
-    for s in range(0, n, chunk_size):
-        e = min(n, s + chunk_size)
-        m = torch.empty((e - s, 3, 3), dtype=torch.float32)
-        m[:, 0, 0] = f_cpu[0][s:e]
-        m[:, 0, 1] = f_cpu[1][s:e]
-        m[:, 0, 2] = f_cpu[2][s:e]
-        m[:, 1, 0] = f_cpu[1][s:e]
-        m[:, 1, 1] = f_cpu[3][s:e]
-        m[:, 1, 2] = f_cpu[4][s:e]
-        m[:, 2, 0] = f_cpu[2][s:e]
-        m[:, 2, 1] = f_cpu[4][s:e]
-        m[:, 2, 2] = f_cpu[5][s:e]
-        w, v = torch.linalg.eigh(m)  # ascending eigenvalues
-        evals_out[s:e] = w
-        evecs_out[s:e] = v
-    return evals_out.reshape(*shape, 3), evecs_out.reshape(*shape, 3, 3)
+def _ct_levels(ct):
+    if ct.dtype == np.uint8:
+        hist = np.bincount(ct.ravel(), minlength=256).cumsum()
+        q = (ct.size - 1) * np.array([0.10, 0.50, 0.90])
+        lo = np.searchsorted(hist, np.floor(q), side="right")
+        hi = np.searchsorted(hist, np.ceil(q), side="right")
+        p10, med, p90 = lo + (q - np.floor(q)) * (hi - lo)
+    else:
+        p10, med, p90 = np.percentile(ct, [10, 50, 90])
+    return float(med) / 255.0, max(0.05, float(p90 - p10) / 255.0)
 
 
 def compute_stage1_features(
@@ -110,177 +77,46 @@ def compute_stage1_features(
     use_junction_gate: bool = True,
     use_mps: bool = True,
 ) -> dict[str, Any]:
-    """Compute Stage-1 anisotropic sheetness, normals, fibers, and Y-junction risk."""
-    dev = _get_device() if use_mps else torch.device("cpu")
+    """Compute features in C++ on CPU. The use_mps flag remains for API compatibility."""
+    if ct.ndim != 3 or not ct.size or m7.shape != ct.shape:
+        raise ValueError("Expected nonempty matching 3D CT and mask volumes")
     Z, Y, X = ct.shape
-    ct_f = torch.from_numpy(ct.astype(np.float32) / 255.0).to(dev)[None, None]
-    m7_f = torch.from_numpy(m7.astype(np.float32) / 255.0).to(dev)[None, None]
-
-    # Normalize CT intensity robustly (papyrus sheets are bright ridges in CT)
-    ct_med = float(np.median(ct)) / 255.0
-    ct_iqr = max(0.05, float(np.percentile(ct, 90) - np.percentile(ct, 10)) / 255.0)
-    ct_n = torch.clamp((ct_f - ct_med) / ct_iqr, -3.0, 4.0)
-
-    # ---- Multi-scale 3D Hessian sheetness on CT (scales 1.0, 1.8 vx) ----
-    # Note: axis order inside tensor is (z, y, x) -> map eigenvectors back to (x, y, z)
-    best_sheet = torch.zeros((Z, Y, X), dtype=torch.float32, device="cpu")
-    if use_ct_enhance:
-        for sigma in (1.0, 1.8):
-            g0 = _gauss_kernel_1d(sigma, 0, device=dev)
-            g1 = _gauss_kernel_1d(sigma, 1, device=dev)
-            g2 = _gauss_kernel_1d(sigma, 2, device=dev)
-            s2 = sigma * sigma
-            hzz = s2 * _sep_conv3d(ct_n, g2, g0, g0)[0, 0]
-            hyy = s2 * _sep_conv3d(ct_n, g0, g2, g0)[0, 0]
-            hxx = s2 * _sep_conv3d(ct_n, g0, g0, g2)[0, 0]
-            hzy = s2 * _sep_conv3d(ct_n, g1, g1, g0)[0, 0]
-            hzx = s2 * _sep_conv3d(ct_n, g1, g0, g1)[0, 0]
-            hyx = s2 * _sep_conv3d(ct_n, g0, g1, g1)[0, 0]
-            # Fast symmetric-3x3 eigenvalue approximation via torch.linalg.eigh on CPU?
-            # Actually compute on stride-2 or full? Wait: 384*384*192 = 28.3M voxels!
-            # Doing full 28.3M eigh takes ~5-8s in RAM; instead compute exact eigenvalues using
-            # analytical Cardano / Vieta formula directly on MPS GPU in < 0.08s!
-            tr = (hzz + hyy + hxx) / 3.0
-            q00, q11, q22 = hzz - tr, hyy - tr, hxx - tr
-            p2 = (q00 * q00 + q11 * q11 + q22 * q22 + 2.0 * (hzy * hzy + hzx * hzx + hyx * hyx)) / 6.0
-            p = torch.sqrt(torch.clamp(p2, min=1e-12))
-            ip = 1.0 / p
-            b00, b11, b22 = q00 * ip, q11 * ip, q22 * ip
-            b01, b02, b12 = hzy * ip, hzx * ip, hyx * ip
-            det_b = (
-                b00 * (b11 * b22 - b12 * b12)
-                - b01 * (b01 * b22 - b12 * b02)
-                + b02 * (b01 * b12 - b11 * b02)
-            ) * 0.5
-            det_b = torch.clamp(det_b, -1.0, 1.0)
-            phi = torch.acos(det_b) / 3.0
-            l3 = tr + 2.0 * p * torch.cos(phi)  # largest
-            l1 = tr + 2.0 * p * torch.cos(phi + (2.0 * math.pi / 3.0))  # smallest (most negative on bright sheet)
-            l2 = 3.0 * tr - l1 - l3  # middle
-
-            # Frangi / Sato plate-sheetness for bright sheets: l1 << 0 and |l2|, |l3| << |l1|
-            neg = (l1 < 0.0).float()
-            al1 = torch.clamp(-l1, min=1e-6)
-            al2 = torch.abs(l2)
-            al3 = torch.abs(l3)
-            # Plate ratio: high when l2, l3 are small relative to |l1|
-            r_b = al2 / al1
-            r_a = al3 / al1
-            s_norm = torch.sqrt(l1 * l1 + l2 * l2 + l3 * l3)
-            c_thr = torch.clamp(torch.quantile(s_norm[::2, ::2, ::2].reshape(-1), 0.75), min=0.25)
-            plate = (
-                neg
-                * torch.exp(-(r_b * r_b) / (2.0 * 0.45 * 0.45))
-                * torch.exp(-(r_a * r_a) / (2.0 * 0.45 * 0.45))
-                * (1.0 - torch.exp(-(s_norm * s_norm) / (2.0 * c_thr * c_thr)))
-            )
-            plate_cpu = plate.to("cpu")
-            best_sheet = torch.maximum(best_sheet, plate_cpu)
-            del hzz, hyy, hxx, hzy, hzx, hyx, tr, p, phi, l1, l2, l3, plate
-
-    ct_sheet_np = np.clip(best_sheet.numpy(), 0.0, 1.0)
-    # Also compute mild CT crest brightness support (normalized bright ridge)
-    ct_smooth_cpu = _sep_smooth3d(ct_f, 1.0)[0, 0].to("cpu").numpy()
+    if umb_xy_at_z.shape != (Z, 2) or np.shape(lo_xyz) != (3,):
+        raise ValueError("Expected one umbilicus XY pair per slice and an XYZ origin")
+    for vol in (ct, m7):
+        if np.issubdtype(vol.dtype, np.floating) and not np.isfinite(vol).all():
+            raise ValueError("Expected finite CT and mask intensities")
+    ct_f = ct.astype(np.float32) / 255.0
     m7_np = m7.astype(np.float32) / 255.0
-
-    # Smooth binary m7-th0.2 gently so flat {0, 1} plateaus acquire continuous sub-voxel ridge shape
-    m7_smooth_t = _sep_smooth3d(m7_f, 1.0)[0, 0]
-    m7_smooth_np = m7_smooth_t.to("cpu").numpy()
-    del m7_smooth_t
-
-    # ---- Fuse smoothed m7 + CT sheetness into enhanced surface probability ----
-    # Note: m7 is trained for recto/sheet crest; where m7 drops in compressed/low-SNR zones,
-    # strong CT plate-sheetness restores missing sheet signal while keeping m7's clean peak sharpness.
-    # Inside thick fused m7 blobs (e.g., Y-junctions), modulating softly by CT ridge suppresses
-    # false flat bridges across dark air valleys!
+    g = _gauss(1.0)
+    ct_smooth_cpu = _smooth(ct_f, g)
+    prob = _smooth(m7_np, g)
+    ct_sheet_np = np.zeros(ct.shape, dtype=np.float32)
     if use_ct_enhance:
+        ct_med, ct_iqr = _ct_levels(ct)
+        ct_n = np.clip((ct_f - ct_med) / ct_iqr, -3.0, 4.0)
+        for sigma in (1.0, 1.8):
+            plate = hololock_core.crest_sheetness(_hessian(ct_n, sigma), sigma * sigma)
+            np.maximum(ct_sheet_np, plate, out=ct_sheet_np)
+            del plate
+        del ct_n
         ct_hi = np.clip((ct_smooth_cpu - (ct_med + 0.25 * ct_iqr)) / (0.65 * ct_iqr), 0.0, 1.0)
-        # Only rescue pure-CT sheets where BOTH plate-sheetness AND CT brightness are strong
         ct_boost = (ct_sheet_np ** 1.2) * ct_hi
-        # Soft valley modulation inside fat binary m7 masks (dark air gaps between touching wraps dip!)
-        valley_gate = 0.45 + 0.55 * np.maximum(ct_hi, ct_sheet_np)
-        m7_mod = m7_smooth_np * valley_gate
-        # Noisy-OR fusion: rescues missing bright wraps AND sharpens/splits fused Y-junction blobs
-        prob = 1.0 - (1.0 - m7_mod) * (1.0 - 0.55 * ct_boost)
-        prob = np.clip(prob, 0.0, 1.0).astype(np.float32)
-    else:
-        prob = m7_smooth_np.copy()
+        prob *= 0.45 + 0.55 * np.maximum(ct_hi, ct_sheet_np)
+        prob = 1.0 - (1.0 - prob) * (1.0 - 0.55 * ct_boost)
+        del ct_hi, ct_boost
 
-    # ---- 3D Structure Tensor on fused signal (for normals, planarity, and fiber cues) ----
-    # Compute structure tensor on MPS GPU, then do lightweight downsample-2 or masked eigh!
-    p_t = torch.from_numpy(prob).to(dev)[None, None]
-    g0 = _gauss_kernel_1d(1.0, 0, device=dev)
-    g1 = _gauss_kernel_1d(1.0, 1, device=dev)
-    gz = _sep_conv3d(p_t, g1, g0, g0)
-    gy = _sep_conv3d(p_t, g0, g1, g0)
-    gx = _sep_conv3d(p_t, g0, g0, g1)
-
-    rho = 2.0
-    jzz = _sep_smooth3d(gz * gz, rho)[0, 0]
-    jyy = _sep_smooth3d(gy * gy, rho)[0, 0]
-    jxx = _sep_smooth3d(gx * gx, rho)[0, 0]
-    jzy = _sep_smooth3d(gz * gy, rho)[0, 0]
-    jzx = _sep_smooth3d(gz * gx, rho)[0, 0]
-    jyx = _sep_smooth3d(gy * gx, rho)[0, 0]
-
-    # Also compute fiber-scale structure tensor directly from CT intensity (captures 2-4 vx papyrus fibers!)
-    g0c = _gauss_kernel_1d(0.8, 0, device=dev)
-    g1c = _gauss_kernel_1d(0.8, 1, device=dev)
-    cz = _sep_conv3d(ct_f, g1c, g0c, g0c)
-    cy = _sep_conv3d(ct_f, g0c, g1c, g0c)
-    cx = _sep_conv3d(ct_f, g0c, g0c, g1c)
-    fzz = _sep_smooth3d(cz * cz, 2.5)[0, 0].to("cpu").numpy()
-    fyy = _sep_smooth3d(cy * cy, 2.5)[0, 0].to("cpu").numpy()
-    fxx = _sep_smooth3d(cx * cx, 2.5)[0, 0].to("cpu").numpy()
-    fzy = _sep_smooth3d(cz * cy, 2.5)[0, 0].to("cpu").numpy()
-    fzx = _sep_smooth3d(cz * cx, 2.5)[0, 0].to("cpu").numpy()
-    fyx = _sep_smooth3d(cy * cx, 2.5)[0, 0].to("cpu").numpy()
-
-    # Copy coarse-stride-2 tensor for full-volume planarity & junction risk (8x faster, exact topology scale!)
-    st_j = (
-        jxx.to("cpu").numpy(),
-        jyy.to("cpu").numpy(),
-        jzz.to("cpu").numpy(),
-        jyx.to("cpu").numpy(),
-        jzx.to("cpu").numpy(),
-        jzy.to("cpu").numpy(),
-    )
-    st_f = (fxx, fyy, fzz, fyx, fzx, fzy)
-
-    # Precompute normal-direction dispersion & planarity on stride-2 grid (instant!)
+    st_j = _structure(prob, 1.0, 2.0)
+    st_f = _structure(ct_f, 0.8, 2.5)
+    n_s2, plan_s2 = hololock_core.crest_coarse_frames(st_j)
     s = 2
-    s_xx, s_yy, s_zz, s_xy, s_xz, s_yz = [torch.from_numpy(a[::s, ::s, ::s]) for a in st_j]
-    evals, evecs = _sym3x3_eigh_chunks(s_xx, s_xy, s_xz, s_yy, s_yz, s_zz)
-    # eigh returns ascending: index 2 = largest (sheet normal), 1 = middle, 0 = smallest
-    l3 = evals[..., 2].clamp(min=0.0)
-    l2 = evals[..., 1].clamp(min=0.0)
-    l1 = evals[..., 0].clamp(min=0.0)
-    plan_s2 = ((l3 - l2) / (l3 + 1e-6)).numpy()
-    # Normal vector in (x, y, z) order
-    n_s2 = evecs[..., :, 2].numpy()
-
-    # Orient normals strictly outward from the umbilicus centerline
-    zz = np.arange(0, Z, s, dtype=np.float32)[:, None, None] + float(lo_xyz[2])
-    yy = np.arange(0, Y, s, dtype=np.float32)[None, :, None] + float(lo_xyz[1])
-    xx = np.arange(0, X, s, dtype=np.float32)[None, None, :] + float(lo_xyz[0])
-    ux = umb_xy_at_z[::s, 0].astype(np.float32)[:, None, None]
-    uy = umb_xy_at_z[::s, 1].astype(np.float32)[:, None, None]
-    rx = xx - ux
-    ry = yy - uy
-    rlen = np.hypot(rx, ry) + 1e-6
-    rx = rx / rlen
-    ry = ry / rlen
-    dot = n_s2[..., 0] * rx + n_s2[..., 1] * ry
-    flip = dot < 0.0
-    n_s2[flip] = -n_s2[flip]
-
-    # Y-junction / touching-wrap merger risk score on stride-2 grid:
-    # 1) Planarity drop: on a clean sheet plan_s2 ~ 0.85..0.98; at Y-junctions / forks it drops < 0.65!
-    # 2) Local normal dispersion: neighbor normals disagree strongly across touching/forking wraps!
-    # 3) Local prob ridge thickness: unusually fat probability band where two wraps merge!
     if use_junction_gate:
-        from scipy.ndimage import uniform_filter
-
+        yy = np.arange(0, Y, s, dtype=np.float32)[None, :, None] + float(lo_xyz[1])
+        xx = np.arange(0, X, s, dtype=np.float32)[None, None, :] + float(lo_xyz[0])
+        rx = xx - umb_xy_at_z[::s, 0].astype(np.float32)[:, None, None]
+        ry = yy - umb_xy_at_z[::s, 1].astype(np.float32)[:, None, None]
+        flip = n_s2[..., 0] * rx + n_s2[..., 1] * ry < 0.0
+        n_s2[flip] = -n_s2[flip]
         n_mean = np.stack([uniform_filter(n_s2[..., c], size=3) for c in range(3)], axis=-1)
         n_disp = np.clip(1.0 - np.linalg.norm(n_mean, axis=-1), 0.0, 1.0)
         plan_drop = np.clip((0.80 - plan_s2) / 0.45, 0.0, 1.0)
@@ -290,12 +126,10 @@ def compute_stage1_features(
         junc_s2 = np.clip(0.45 * plan_drop + 0.35 * np.clip(n_disp / 0.18, 0.0, 1.0) + 0.20 * thick_risk, 0.0, 1.0)
         # Upsample cleanly via repeat to full (Z, Y, X)
         junction_risk = np.repeat(np.repeat(np.repeat(junc_s2, s, axis=0), s, axis=1), s, axis=2)[:Z, :Y, :X]
-        planarity = np.repeat(np.repeat(np.repeat(plan_s2, s, axis=0), s, axis=1), s, axis=2)[:Z, :Y, :X]
     else:
         junction_risk = np.zeros((Z, Y, X), dtype=np.float32)
-        planarity = np.repeat(np.repeat(np.repeat(plan_s2, s, axis=0), s, axis=1), s, axis=2)[:Z, :Y, :X]
 
-    # Exact per-surfel fiber direction query helper is returned via st_f & st_j (zero giant full-vol copy!)
+    planarity = np.repeat(np.repeat(np.repeat(plan_s2, s, axis=0), s, axis=1), s, axis=2)[:Z, :Y, :X]
     return {
         "prob": prob,
         "m7_prob": m7_np,
@@ -303,11 +137,11 @@ def compute_stage1_features(
         "ct_sheet": ct_sheet_np,
         "st_j": st_j,
         "st_f": st_f,
-        "planarity": planarity.astype(np.float32),
-        "junction_risk": junction_risk.astype(np.float32),
+        "planarity": planarity,
+        "junction_risk": junction_risk,
         "umb_xy_at_z": umb_xy_at_z,
         "lo_xyz": lo_xyz,
-        "device": str(dev),
+        "device": "cpu",
     }
 
 
@@ -391,12 +225,14 @@ def extract_crest_surfels(
     ct_smooth = features["ct_smooth"]
     Z, Y, X = prob.shape
 
+    if cell_stride <= 0:
+        raise ValueError("cell_stride must be positive")
     gz = Z // cell_stride
     gy = Y // cell_stride
     gx = X // cell_stride
     cropped = prob[: gz * cell_stride, : gy * cell_stride, : gx * cell_stride]
     blocks = cropped.reshape(gz, cell_stride, gy, cell_stride, gx, cell_stride).transpose(0, 2, 4, 1, 3, 5)
-    flat = blocks.reshape(gz, gy, gx, -1)
+    flat = blocks.reshape(gz, gy, gx, cell_stride ** 3)
     best_val = flat.max(axis=-1)
     best_idx = flat.argmax(axis=-1)
     keep = best_val >= prob_thresh
@@ -430,7 +266,6 @@ def extract_crest_surfels(
             qy = np.clip(np.rint(q[:, 1]).astype(np.int32), 0, Y - 1)
             qz = np.clip(np.rint(q[:, 2]).astype(np.int32), 0, Z - 1)
             p_prof[:, ti] = prob[qz, qy, qx]
-        # Keep voxels close to crest peak (either local max or within 88% of peak, snapped to peak)
         best_t = p_prof.argmax(axis=1)
         # Parabolic sub-voxel refinement around peak index
         delta = ts[best_t].copy()
@@ -444,41 +279,13 @@ def extract_crest_surfels(
             safe_d = np.where(np.abs(denom) > 1e-5, denom, 1.0)
             shift = np.where(np.abs(denom) > 1e-5, 0.5 * (ym - yp) / safe_d, 0.0)
             delta[im] += np.clip(shift, -0.75, 0.75)
-        pos = np.clip(
-            pos + delta[:, None] * normal,
-            [1.0, 1.0, 1.0],
-            [X - 2.0, Y - 2.0, Z - 2.0],
-        ).astype(np.float32)
-        # Drop duplicate surfels that snapped within 1.8 vx of another higher-scoring surfel
+        extent = np.array([X, Y, Z], dtype=np.float32)
+        margin = (extent >= 3).astype(np.float32)
+        pos = np.clip(pos + delta[:, None] * normal, margin, extent - 1 - margin)
+        # Drop duplicate surfels that snapped within 2.1 vx of another higher-scoring surfel
         # (prevents double-layered walls on thick m7 bands!)
         order = np.argsort(-score)
-        keep_mask = np.ones(len(pos), dtype=bool)
-        from scipy.spatial import cKDTree
-
-        # Fast greedy cell dedup using quantized 3-vx grid
-        seen: dict[tuple[int, int, int], int] = {}
-        min_d2 = 2.1 * 2.1
-        for idx in order:
-            p = pos[idx]
-            key = (int(p[0] // 2.5), int(p[1] // 2.5), int(p[2] // 2.5))
-            too_close = False
-            for dz in (-1, 0, 1):
-                for dy in (-1, 0, 1):
-                    for dx in (-1, 0, 1):
-                        j = seen.get((key[0] + dx, key[1] + dy, key[2] + dz))
-                        if j is not None:
-                            d2 = float(np.sum((p - pos[j]) ** 2))
-                            if d2 < min_d2:
-                                too_close = True
-                                break
-                    if too_close:
-                        break
-                if too_close:
-                    break
-            if too_close:
-                keep_mask[idx] = False
-            else:
-                seen[key] = int(idx)
+        keep_mask = hololock_core.crest_deduplicate(pos, order)
         pos = pos[keep_mask]
         score = score[keep_mask]
         normal = normal[keep_mask]
@@ -486,27 +293,19 @@ def extract_crest_surfels(
         fiber_coh = fiber_coh[keep_mask]
         planarity = planarity[keep_mask]
         j_risk = j_risk[keep_mask]
-
-        # Re-orient normal cleanly after snapping & record local CT ridge value
-        ix = np.clip(np.rint(pos[:, 0]).astype(np.int32), 0, X - 1)
-        iy = np.clip(np.rint(pos[:, 1]).astype(np.int32), 0, Y - 1)
-        iz = np.clip(np.rint(pos[:, 2]).astype(np.int32), 0, Z - 1)
-        ct_val = ct_smooth[iz, iy, ix].astype(np.float32)
-    else:
-        ix = np.clip(np.rint(pos[:, 0]).astype(np.int32), 0, X - 1)
-        iy = np.clip(np.rint(pos[:, 1]).astype(np.int32), 0, Y - 1)
-        iz = np.clip(np.rint(pos[:, 2]).astype(np.int32), 0, Z - 1)
-        ct_val = ct_smooth[iz, iy, ix].astype(np.float32)
+    ix = np.clip(np.rint(pos[:, 0]).astype(np.int32), 0, X - 1)
+    iy = np.clip(np.rint(pos[:, 1]).astype(np.int32), 0, Y - 1)
+    iz = np.clip(np.rint(pos[:, 2]).astype(np.int32), 0, Z - 1)
+    ct_val = ct_smooth[iz, iy, ix].astype(np.float32)
 
     # Also compute true radial spiral angle theta around umbilicus (for diagnostics & UV init)
     umb = features["umb_xy_at_z"]
     lo = features["lo_xyz"]
-    iz = np.clip(np.rint(pos[:, 2]).astype(np.int32), 0, Z - 1)
     dx_u = pos[:, 0] + float(lo[0]) - umb[iz, 0]
     dy_u = pos[:, 1] + float(lo[1]) - umb[iz, 1]
     theta = np.arctan2(dy_u, dx_u).astype(np.float32)
     # Unwrap within crop around median angle
-    th0 = float(np.median(theta))
+    th0 = float(np.median(theta)) if len(theta) else 0.0
     theta = th0 + np.angle(np.exp(1j * (theta - th0))).astype(np.float32)
 
     return {

@@ -1,6 +1,6 @@
 # HoloLock Multi-Scroll Benchmarks
 
-Quantitative evaluation on **4 diverse Herculaneum scrolls** spanning 2 ESRF scan resolutions (`8.640 µm` and `9.362 µm`), inner-core to outer-rim radial curvatures (`r ≈ 455 vx` to `2,368 vx`), and **91 human-verified physical papyrus wraps** (`110` patches, `1,214,903` nodes) streamed directly from `Qualzz20/ATLAS-15k` (all patches strictly satisfy `3DINK_PRIZE_ALLOWED == True`, zero overlap with reserved 3D Ink Detection Prize evaluation regions).
+The four cached S3 crops contain **110 ATLAS-15k patches** with **1,214,903 nodes**. The evaluator groups them into 91 wraps. All methods use the same 384 × 384 × 192 volumes, umbilici, 6-voxel cells, 9.8-voxel link radius and 3-voxel mesh step. The same geometry and weights apply across scrolls. These are development crops used to compare changes. Generalization to unseen scrolls remains unmeasured.
 
 ## 1. Benchmark Regions (`384 × 384 × 192` voxels, streamed on-demand from S3)
 
@@ -11,73 +11,106 @@ Quantitative evaluation on **4 diverse Herculaneum scrolls** spanning 2 ESRF sca
 | `PHerc1203` | 9.362 µm | 113 keV | `(3281, 3597, 9880)` | ≈ 455 vx | Ultra-tight inner core with sharp hairpin fold | 24 → 24 | 254,637 | 9.1 / 1.3 vx |
 | `PHerc0358` | 9.362 µm | 113 keV | `(1859, 2482, 4106)` | ≈ 2,368 vx | Outer S-curved wraps with delamination gap & pinch-points | 37 → 21 | 418,620 | 13.6 / 0.1 vx |
 
-> **Note on published `m7` volumes**: All four public `surface-m7-L0-th0.2.zarr` volumes are strictly binary `{0, 255}`. Against `ATLAS-15k` recto ground truth, `35.4%–48.7%` of GT nodes fall outside the binary `m7` mask, while CT intensity on GT nodes is elevated by `+8` (`PHerc0125`) to `+40` (`PHerc0358`) intensity units above the volume median.
+> All four public `surface-m7-L0-th0.2.zarr` volumes are strictly binary `{0, 255}`. Against `ATLAS-15k` recto ground truth, `35.4%–48.7%` of GT nodes fall outside the binary `m7` mask, while CT intensity on GT nodes is elevated by `+8` (`PHerc0125`) to `+40` (`PHerc0358`) intensity units above the volume median.
 
-## 2. Macro-Average Comparison (Mean Across All 4 Scrolls)
+## 2. Four-scroll means
 
-All three methods share the exact same `cell_stride=6`, `link_radius=9.8`, `mesh_step_vx=3.0`, and official S3 umbilicus centerlines.
+Phase 1 comes from `5249bef:benchmarks/results.json`. The [new measurements](benchmarks/results.json) contain 40 complete runs. Both [baseline implementations](baselines/) and the [evaluator](src/eval/metrics.py) are unchanged. The baselines also use the faster shared kernels. Their accuracy metrics match the original values at the precision shown.
 
-| Method | GT Med Err (`vx` / `µm`) ↓ | R@2 vx ↑ | R@4 vx ↑ | Sheet-Jump (`sJump`) ↓ | Same-Wrap Viol (`dupW`) ↓ | Cycle Holonomy (`hol`) ↓ | Jump-Free Area ↑ | Max JF Sheet ↑ | Iso Stretch ≤10% ↑ | Fiber Coh ↑ | Slab Bleed ↓ | Runtime (M4 Max) |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **Baseline A** (`m7 + GrowPatch CC`) | 6.22 / 56.5 | 15.54% | 37.47% | 54.68% | 72.45% | 0.000%* | 0.30 cm² | 0.044 cm² | 10.9% | 0.294 | 0.60% | 8.10 s |
-| **Baseline B** (`HerculeX`-style 8-draw reweighted min-cut) | 6.16 / 56.3 | 19.81% | 42.37% | 44.59% | 62.47% | 0.074% | 0.33 cm² | 0.045 cm² | 16.6% | 0.315 | 1.17% | 15.48 s |
-| **HoloLock (Ours)** | **2.08 / 18.9** | **51.74%** | **78.99%** | **4.12%** | **12.35%** | **0.000%** | **0.90 cm²** | **0.076 cm²** | **84.3%** | **0.365** | **0.00%** | 31.25 s |
-| **Gain vs Baseline B** | **3.0× tighter** | **+31.9 pp** | **+36.6 pp** | **−90.8% (10.8×↓)** | **−80.2% (5.1×↓)** | **Eliminated** | **2.7× larger** | **1.7× larger** | **5.1× higher** | **+15.9%** | **Exact 0%** | 2.0× compute |
+Each row averages four per-crop scores. Median distance and recall use ground-truth points sampled with the evaluator's deterministic stride and the nearest predicted grid vertex. Sheet jump counts minority GT wrap matches within 4 voxels on assigned surfels. Duplicate wrap counts sampled surfels that meet another part of the same sheet along the normal. Jump-free area credits sheets with at least 90% matched purity. The bleed metric counts slab offsets beyond half the estimated neighboring distance. It measures sampled geometry.
 
-*\*Baseline A contains only `k=0` in-sheet edges (no outward normal-ray `k=+1` edges), so its cycle holonomy is trivially 0.*
+| Method | Median vx | µm | R@2 | R@4 | sJump | dupW | Holonomy | JF cm² | Max JF cm² | Iso10 | Fiber | Bleed | Seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A · GrowPatch | 6.221 | 56.54 | 15.54% | 37.47% | 54.68% | 72.45% | 0.000% | 0.301 | 0.044 | 10.94% | 0.2939 | 0.60% | 2.033 |
+| B · HerculeX-style | 6.164 | 56.25 | 19.81% | 42.37% | 44.59% | 62.47% | 0.074% | 0.329 | 0.045 | 16.61% | 0.3151 | 1.17% | 2.273 |
+| Phase 1 | 2.076 | 18.95 | 51.74% | 78.99% | 4.12% | 12.35% | 0.000% | 0.896 | 0.076 | 84.28% | 0.3650 | 0.00% | 31.253 |
+| **HoloLock 0.2** | 1.776 | 16.24 | 62.68% | 84.54% | 2.13% | 0.06% | 0.000% | 1.009 | 0.068 | 92.96% | 0.3671 | 0.00% | 6.532 |
 
-> **Note on FFT sharpness**: Raw radial FFT high-frequency energy (`fft_sharpness`) averages `0.4436` (Baseline A), `0.4403` (Baseline B), and `0.4389` (HoloLock). Uncorrelated static produced by multi-wrap averaging inflates isotropic high-frequency FFT power on collapsed sheets (`PHerc0125`, `PHerc0800`), whereas 2D structure-tensor **fiber coherence** (`fCoh`) specifically measures directional woven papyrus fiber sharpness (`0.294` → `0.315` → **`0.365`**), confirmed visually in [`docs/figures/flattened_strips_4scrolls.png`](docs/figures/flattened_strips_4scrolls.png).
+Baseline A contains no ray edges. Its zero holonomy rate is trivial. HoloLock also checks every retained edge against its solved integer winding before evaluation. All 1,043,133 edge differences matched across the four full runs.
 
-## 3. Per-Scroll Detailed Results
+## 3. Stage timings on M4 Max
 
-### `PHerc0125` (9.362 µm, 20 GT wraps)
-| Method | Med (`vx`) ↓ | R@2 ↑ | R@4 ↑ | sJump ↓ | dupW ↓ | hol ↓ | jfArea ↑ | iso10 ↑ | fCoh ↑ | bleed ↓ | t |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Baseline A (`GrowPatch`) | 7.74 | 2.8% | 17.1% | 80.01% | 98.91% | 0.00% | 0.00 cm² | 4.0% | 0.236 | 0.19% | 9.07 s |
-| Baseline B (`HerculeX`-style) | 8.54 | 5.6% | 21.3% | 66.31% | 88.14% | 0.09% | 0.03 cm² | 15.6% | 0.289 | 0.27% | 16.24 s |
-| **HoloLock** | **2.16** | **45.6%** | **75.9%** | **4.61%** | **23.36%** | **0.00%** | **0.96 cm²** | **82.3%** | **0.325** | **0.00%** | 36.97 s |
+Times cover a single processing pass per configuration. Full HoloLock includes writing the 40 largest meshes per crop. Baselines and ablations run in memory. Evaluation and loading input files sit outside the timer. CPU kernels use up to four workers and the runner limits BLAS to one thread. The native run used macOS arm64, Apple Clang 21, Python 3.13.15, NumPy 2.5.5 and SciPy 1.18.1.
 
-### `PHerc0800` (8.640 µm, 26 GT wraps, median gap 7.6 vx)
-| Method | Med (`vx`) ↓ | R@2 ↑ | R@4 ↑ | sJump ↓ | dupW ↓ | hol ↓ | jfArea ↑ | iso10 ↑ | fCoh ↑ | bleed ↓ | t |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Baseline A (`GrowPatch`) | 9.38 | 1.9% | 10.7% | 89.08% | 93.56% | 0.00% | 0.03 cm² | 8.9% | 0.240 | 1.98% | 7.18 s |
-| Baseline B (`HerculeX`-style) | 8.03 | 4.8% | 19.3% | 68.20% | 80.04% | 0.09% | 0.04 cm² | 11.6% | 0.243 | 4.19% | 12.39 s |
-| **HoloLock** | **2.68** | **37.5%** | **63.9%** | **8.74%** | **17.53%** | **0.00%** | **0.70 cm²** | **80.8%** | **0.350** | **0.00%** | 31.49 s |
+| Stage | Phase 1 mean (s) | Native mean (s) | Speedup |
+|---|---:|---:|---:|
+| Crests and tensors | 8.792 | 3.329 | 2.64× |
+| Graph and winding | 18.393 | 1.011 | 18.19× |
+| Coupled mesh | 2.938 | 1.594 | 1.84× |
+| Rendering | 0.988 | 0.410 | 2.41× |
+| Export and overhead | 0.142 | 0.188 | — |
+| End to end | 31.253 | 6.532 | 4.78× |
 
-### `PHerc1203` (9.362 µm, 24 GT wraps, ultra-tight core r≈455 vx)
-| Method | Med (`vx`) ↓ | R@2 ↑ | R@4 ↑ | sJump ↓ | dupW ↓ | hol ↓ | jfArea ↑ | iso10 ↑ | fCoh ↑ | bleed ↓ | t |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Baseline A (`GrowPatch`) | 2.36 | 38.4% | 80.8% | 8.51% | 26.96% | 0.00% | 0.82 cm² | 16.6% | 0.375 | 0.08% | 8.25 s |
-| Baseline B (`HerculeX`-style) | 2.03 | 48.6% | 89.0% | 3.32% | 11.77% | 0.02% | 0.89 cm² | 21.3% | 0.394 | 0.07% | 14.74 s |
-| **HoloLock** | **1.71** | **63.6%** | **91.2%** | **2.78%** | **0.65%** | **0.00%** | **0.91 cm²** | **88.3%** | **0.412** | **0.00%** | 28.93 s |
+A separate instrumented replay of Phase 1 located the largest costs in neck decoupling (8.39 s mean), graph construction (5.76 s), Hodge solve (2.00 s) and repeated short-cycle enumeration (1.36 s). The new code indexes outward collisions once and reuses them after cuts, enumerates cycles once, and lets conjugate gradients converge before resorting to sparse factorization. The replay timings are independent of the archived wall times.
 
-### `PHerc0358` (9.362 µm, 21 GT wraps, S-curve + delamination)
-| Method | Med (`vx`) ↓ | R@2 ↑ | R@4 ↑ | sJump ↓ | dupW ↓ | hol ↓ | jfArea ↑ | iso10 ↑ | fCoh ↑ | bleed ↓ | t |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Baseline A (`GrowPatch`) | 5.41 | 19.1% | 41.2% | 41.14% | 70.36% | 0.00% | 0.36 cm² | 14.2% | 0.325 | 0.14% | 7.92 s |
-| Baseline B (`HerculeX`-style) | 6.05 | 20.2% | 40.0% | 40.54% | 69.91% | 0.10% | 0.35 cm² | 18.0% | 0.333 | 0.16% | 18.56 s |
-| **HoloLock** | **1.75** | **60.3%** | **85.0%** | **0.37%** | **7.86%** | **0.00%** | **1.01 cm²** | **85.6%** | **0.373** | **0.00%** | 27.62 s |
+## 4. Individual crops
 
-## 4. Component Ablation Study (4-Scroll Mean)
+### PHerc0125
 
-| Variant | Med (`vx`) ↓ | R@2 ↑ | R@4 ↑ | sJump ↓ | dupW ↓ | jfArea ↑ | iso10 ↑ | fCoh ↑ | bleed ↓ | Key Finding |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|
-| **Full HoloLock** | **2.08** | **51.74%** | 78.99% | 4.12% | **12.35%** | 0.90 cm² | 84.3% | 0.365 | **0.00%** | Best balanced accuracy, topology & readability |
-| w/o CT Hessian Enhance | 2.18 | 47.98% | 79.18% | 4.04% | 13.69% | 0.92 cm² | 85.1% | 0.366 | 0.00% | CT fusion boosts R@2 on **all 4 scrolls** (+3.8 pp) and cuts `dupW` (−1.3 pp); minor `jfArea` tradeoff (+0.02 cm²) |
-| w/o Junction-Risk Gate | 2.11 | 51.32% | 78.55% | 4.10% | 13.19% | 0.92 cm² | 83.8% | 0.365 | 0.00% | Modest improvement in `dupW` (−0.8 pp), R@2 (+0.4 pp), and largest jump-free sheet (`0.076` vs `0.073 cm²`) |
-| w/o Hodge + Cycle Holonomy + Min-Cut | 6.29 | 26.82% | 44.28% | **45.58%** | **62.32%** | **0.35 cm²** | 64.2% | 0.323 | 0.00% | **Core innovation**: removing Stage 2 increases `sJump` **11.1×** and cuts `jfArea` by **−61%** |
-| w/o Coupled Opt + Iso Relax | 2.49 | 40.12% | 75.16% | 4.12% | 12.35% | 0.86 cm² | **18.0%** | 0.344 | 0.00% | Stage 3 lifts `iso10` **4.7×** (`18.0% → 84.3%`), R@2 **+11.6 pp**, and `fCoh` `+0.021` |
-| w/o Adaptive Voronoi Slab | 2.08 | 51.74% | 78.99% | 4.12% | 12.35% | 0.90 cm² | 84.3% | 0.365 | **0.69%** | Stage 4 eliminates cross-wrap bleed completely (`0.69% → 0.00%`, up to `1.32% → 0.00%` on `PHerc0800`) |
+| Method | Median vx | µm | R@2 | R@4 | sJump | dupW | Holonomy | JF cm² | Max JF cm² | Iso10 | Fiber | Bleed | Seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A · GrowPatch | 7.743 | 72.49 | 2.81% | 17.14% | 80.01% | 98.91% | 0.000% | 0.000 | 0.000 | 4.03% | 0.2358 | 0.19% | 1.962 |
+| B · HerculeX-style | 8.538 | 79.94 | 5.62% | 21.26% | 66.31% | 88.14% | 0.094% | 0.029 | 0.029 | 15.60% | 0.2894 | 0.27% | 2.676 |
+| Phase 1 | 2.162 | 20.24 | 45.59% | 75.90% | 4.61% | 23.36% | 0.000% | 0.964 | 0.086 | 82.35% | 0.3249 | 0.00% | 36.973 |
+| **HoloLock 0.2** | 1.873 | 17.53 | 54.77% | 83.39% | 4.18% | 0.08% | 0.000% | 0.997 | 0.069 | 92.91% | 0.3216 | 0.00% | 6.678 |
 
-## 5. VC3D `tifxyz` Output Integrity Audit
+### PHerc0800
 
-Every exported HoloLock sheet directory (`outputs/tifxyz/<scroll>/`) was audited via `hololock validate-tifxyz` checking `format == "tifxyz"`, reciprocal `scale == [1/step_vx, 1/step_vx]`, finite float32 coordinates, and VC3D's `Z > 0` validity rule:
+| Method | Median vx | µm | R@2 | R@4 | sJump | dupW | Holonomy | JF cm² | Max JF cm² | Iso10 | Fiber | Bleed | Seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A · GrowPatch | 9.375 | 81.00 | 1.90% | 10.73% | 89.08% | 93.56% | 0.000% | 0.025 | 0.013 | 8.90% | 0.2396 | 1.98% | 2.032 |
+| B · HerculeX-style | 8.028 | 69.36 | 4.78% | 19.29% | 68.20% | 80.04% | 0.088% | 0.045 | 0.012 | 11.56% | 0.2434 | 4.19% | 2.510 |
+| Phase 1 | 2.683 | 23.18 | 37.49% | 63.87% | 8.74% | 17.53% | 0.000% | 0.699 | 0.070 | 80.83% | 0.3499 | 0.00% | 31.489 |
+| **HoloLock 0.2** | 2.162 | 18.68 | 45.95% | 71.61% | 4.08% | 0.14% | 0.000% | 0.921 | 0.058 | 93.61% | 0.3513 | 0.00% | 7.974 |
 
-- `PHerc0125`: **40 / 40 valid** (`min_Z = 6906.0 > 0`)
-- `PHerc0800`: **40 / 40 valid** (`min_Z = 13933.0 > 0`)
-- `PHerc1203`: **40 / 40 valid** (`min_Z = 9785.0 > 0`)
-- `PHerc0358`: **40 / 40 valid** (`min_Z = 4011.0 > 0`)
+### PHerc1203
 
-Total: **160 / 160 valid VC3D-compatible `tifxyz` quadmeshes**.
+| Method | Median vx | µm | R@2 | R@4 | sJump | dupW | Holonomy | JF cm² | Max JF cm² | Iso10 | Fiber | Bleed | Seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A · GrowPatch | 2.355 | 22.05 | 38.35% | 80.81% | 8.51% | 26.96% | 0.000% | 0.817 | 0.090 | 16.64% | 0.3751 | 0.08% | 2.093 |
+| B · HerculeX-style | 2.034 | 19.04 | 48.64% | 88.96% | 3.32% | 11.77% | 0.019% | 0.892 | 0.071 | 21.33% | 0.3942 | 0.07% | 2.069 |
+| Phase 1 | 1.710 | 16.01 | 63.60% | 91.23% | 2.78% | 0.65% | 0.000% | 0.908 | 0.068 | 88.31% | 0.4122 | 0.00% | 28.929 |
+| **HoloLock 0.2** | 1.523 | 14.26 | 75.87% | 93.06% | 0.02% | 0.00% | 0.000% | 1.041 | 0.071 | 94.72% | 0.4209 | 0.00% | 5.945 |
 
-Raw per-run JSON metrics are stored in [`benchmarks/results.json`](benchmarks/results.json).
+### PHerc0358
+
+| Method | Median vx | µm | R@2 | R@4 | sJump | dupW | Holonomy | JF cm² | Max JF cm² | Iso10 | Fiber | Bleed | Seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A · GrowPatch | 5.409 | 50.64 | 19.09% | 41.22% | 41.14% | 70.36% | 0.000% | 0.361 | 0.071 | 14.20% | 0.3249 | 0.14% | 2.045 |
+| B · HerculeX-style | 6.054 | 56.68 | 20.21% | 39.97% | 40.54% | 69.91% | 0.095% | 0.350 | 0.069 | 17.95% | 0.3335 | 0.16% | 1.836 |
+| Phase 1 | 1.748 | 16.36 | 60.29% | 84.97% | 0.37% | 7.86% | 0.000% | 1.013 | 0.081 | 85.61% | 0.3729 | 0.00% | 27.623 |
+| **HoloLock 0.2** | 1.547 | 14.48 | 74.14% | 90.12% | 0.24% | 0.02% | 0.000% | 1.078 | 0.076 | 90.59% | 0.3748 | 0.00% | 5.533 |
+
+### Residual errors and continuity
+
+In Phase 1 the winding pass could reconnect a cut neck when both endpoints received the same winding. The replay found this on 1,381 of 1,709 cut edges on PHerc0125 and 784 of 971 on PHerc0800. The new chart partition grows along uncut links in descending confidence, rejects conflicting layers, and bounds the dispersion of the outward normals. PHerc0125 still has some long, locally planar regions that match multiple GT wraps. PHerc0800 has tighter spacing and more ambiguous junctions. Both remain above 4% sheet jump individually.
+
+The partition trades some continuity for separation. Mean chart count rose from 81.75 to 135.25, active surfels fell from 54,187 to 53,232 and the largest jump-free sheet averaged 0.068 cm², down from 0.076 cm². Total jump-free area rose from 0.896 to 1.009 cm². The reverse median distance from predictions to annotated GT in the inner box increased from 5.10 to 5.35 voxels. GT covers only part of the volume.
+
+## 5. Ablations
+
+| Configuration | Median vx | µm | R@2 | R@4 | sJump | dupW | Holonomy | JF cm² | Max JF cm² | Iso10 | Fiber | Bleed | Seconds |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Full | 1.776 | 16.24 | 62.68% | 84.54% | 2.13% | 0.06% | 0.000% | 1.009 | 0.068 | 92.96% | 0.3671 | 0.00% | 6.532 |
+| No chart partition | 1.856 | 16.96 | 59.69% | 82.26% | 4.12% | 12.37% | 0.000% | 0.966 | 0.079 | 87.81% | 0.3690 | 0.00% | 6.382 |
+| No CT peak refinement | 1.905 | 17.42 | 55.87% | 83.86% | 2.13% | 0.06% | 0.000% | 1.002 | 0.068 | 93.04% | 0.3684 | 0.00% | 6.898 |
+| No CT enhancement or refinement | 2.010 | 18.39 | 51.97% | 83.92% | 1.99% | 0.07% | 0.000% | 1.013 | 0.067 | 92.71% | 0.3706 | 0.00% | 4.648 |
+| No Hodge, cycle or neck cuts and no chart partition | 6.070 | 55.26 | 31.06% | 45.56% | 45.59% | 62.32% | 0.000% | 0.377 | 0.046 | 68.18% | 0.3291 | 0.00% | 4.036 |
+| No junction gate | 1.771 | 16.19 | 62.80% | 84.58% | 2.07% | 0.08% | 0.000% | 1.039 | 0.068 | 93.06% | 0.3665 | 0.00% | 6.173 |
+| No coupled mesh refinement | 2.412 | 22.01 | 41.70% | 76.38% | 2.13% | 0.06% | 0.000% | 0.842 | 0.063 | 17.71% | 0.3430 | 0.00% | 5.128 |
+| Fixed slab | 1.776 | 16.24 | 62.68% | 84.54% | 2.13% | 0.06% | 0.000% | 1.009 | 0.068 | 92.96% | 0.3678 | 2.89% | 6.653 |
+
+- Chart partitioning reduced same-wrap violations from 12.37% to 0.06%. The result is sensitive to fragmentation because the metric operates within each sheet ID.
+- Adding CT intensity to the normal profile increased R@2 from 55.87% to 62.68%. Removing the junction gate gave slightly higher recall and total jump-free area with a higher duplicate-wrap rate.
+- The coupled mesh ablation disables tangent correction, wider interpolation support, gap filling, crest attraction, inter-sheet barriers and edge relaxation together. The fixed slab uses identical meshes and the same bleed evaluator.
+
+## 6. Export audit
+
+The installed CLI read back all 160 directories. Independent checks confirmed finite float32 coordinates, valid Z > 0, all invalid XYZ values equal to −1, reciprocal scale [1/3, 1/3], integer winding values and matching metadata. All contained valid quads. The metrics above use **all** generated grids. The export cap is 40 per scroll.
+
+| Scroll | Valid meshes | Valid vertices | Minimum global Z |
+|---|---:|---:|---:|
+| PHerc0125 | 40/40 | 193,462 | 6906.0 |
+| PHerc0800 | 40/40 | 162,425 | 13933.0 |
+| PHerc1203 | 40/40 | 196,669 | 9785.0 |
+| PHerc0358 | 40/40 | 209,288 | 4011.0 |

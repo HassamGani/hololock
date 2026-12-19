@@ -1,86 +1,65 @@
 # HoloLock
 
-**Holonomy-Locked Topological Winding & Coupled Multi-Sheet Surface Tracing for Herculaneum Scrolls**
+HoloLock traces papyrus sheets through Herculaneum CT volumes. It combines CT ridges with binary `m7` surface masks, separates touching wraps using winding constraints, and exports VC3D `tifxyz` meshes. The MIT-licensed package runs on CPU with Python and C++20.
 
-Open-source (**MIT License**) C++20 + PyTorch-MPS pipeline targeting the **Vesuvius Challenge — December 2026 Progress Prizes**. HoloLock attacks Y-junction sheet mergers, binary `m7` plateau dropouts, flattening stretch, and inter-wrap slab bleed-through — reducing cross-winding sheet jumps by **10.8×** (`44.59% → 4.12%`) and increasing surface Recall@2vx by **2.6×** (`19.81% → 51.74%`) versus a faithful patch-contracted reweighted-min-cut baseline (`HerculeX`-style) across **4 diverse Herculaneum scrolls** (`91` human-verified `ATLAS-15k` physical wraps, `1.21M` ground-truth nodes).
+Across four 384 × 384 × 192 crops, HoloLock 0.2 averaged **6.53 seconds per crop** including 40 mesh exports, a **4.78× speedup** over Phase 1 on an M4 Max. The four crops contain 110 ATLAS-15k patches grouped into 91 wraps. All runs used the same parameters.
 
----
+| Method | Median error (vx) ↓ | R@2 ↑ | R@4 ↑ | Sheet jump ↓ | Same-wrap violations ↓ | Jump-free area ↑ | Time ↓ |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| A · GrowPatch | 6.22 | 15.54% | 37.47% | 54.68% | 72.45% | 0.30 cm² | 2.03 s |
+| B · HerculeX-style | 6.16 | 19.81% | 42.37% | 44.59% | 62.47% | 0.33 cm² | 2.27 s |
+| HoloLock Phase 1 | 2.08 | 51.74% | 78.99% | 4.12% | 12.35% | 0.90 cm² | 31.25 s |
+| **HoloLock 0.2** | **1.78** | **62.68%** | **84.54%** | **2.13%** | **0.06%** | **1.01 cm²** | **6.53 s** |
 
-## Side-by-Side Visual Comparisons
+The baseline reruns benefit from the same native kernels and skip disk export. HoloLock retained zero measured holonomy defects and zero measured slab bleed. Splitting overlapping sheets increased the number of pieces and reduced the mean largest jump-free sheet from 0.076 to 0.068 cm². See [per-scroll results, stage profiles, all seven ablations and export checks](BENCHMARKS.md) and [raw measurements](benchmarks/results.json).
 
-### Cross-Section Sheet Tracing (4 Scrolls, XY Slice `z=96`)
-![Cross-section sheet tracing comparison across 4 scrolls](docs/figures/cross_sections_4scrolls.png)
+## Installation
 
-### Flattened Recto CT Strips (Largest Sheet per Method)
-Note how compressed wraps (`PHerc0125`, `PHerc0800`) collapse into noisy static under both baselines, whereas HoloLock recovers crisp woven horizontal and vertical papyrus fibers with **0.00% inter-sheet slab bleed-through**.
-![Flattened recto CT strips across 4 scrolls](docs/figures/flattened_strips_4scrolls.png)
-
-### Multi-Scroll Quantitative Summary & Component Ablation
-![Benchmark summary bar plots](docs/figures/benchmark_summary.png)
-![Component ablation chart](docs/figures/ablation_chart.png)
-
----
-
-## Summary Benchmark (Mean Across `PHerc0125`, `PHerc0800`, `PHerc1203`, `PHerc0358`)
-
-Full per-scroll tables and ablation breakdown: [`BENCHMARKS.md`](BENCHMARKS.md).
-
-| Method | GT Med Err (`vx` / `µm`) ↓ | R@2 vx ↑ | Sheet-Jump ↓ | Same-Wrap Viol ↓ | Holonomy Defects ↓ | Jump-Free Area ↑ | Iso ≤10% ↑ | Fiber Coh ↑ | Slab Bleed ↓ |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Baseline A (`m7 + GrowPatch`) | 6.22 / 56.5 | 15.54% | 54.68% | 72.45% | 0.000%* | 0.30 cm² | 10.9% | 0.294 | 0.60% |
-| Baseline B (`HerculeX`-style) | 6.16 / 56.3 | 19.81% | 44.59% | 62.47% | 0.074% | 0.33 cm² | 16.6% | 0.315 | 1.17% |
-| **HoloLock (Ours)** | **2.08 / 18.9** | **51.74%** | **4.12%** | **12.35%** | **0.000%** | **0.90 cm²** | **84.3%** | **0.365** | **0.00%** |
-
-*\*Baseline A contains no normal-ray (`k=+1`) edges.*
-
----
-
-## Method Overview
-
-HoloLock processes standard Vesuvius OME-Zarr CT volumes (plus published `m7` masks and umbilicus centerlines) in four modular stages and exports VC3D-native `tifxyz` quadmeshes (`x.tif`, `y.tif`, `z.tif`, `winding.tif`, `meta.json`):
-
-1. **Stage 1 — Fiber-Aware Anisotropic Crest & Y-Junction Detection** (`src/hololock/stage1_crest.py`, PyTorch-MPS):
-   Computes multi-scale 3D Hessian plate-sheetness (analytical Cardano eigenvalues on GPU) and 3D structure tensors directly from CT, fuses them with Gaussian-smoothed binary `m7` using soft CT-valley modulation (breaking fused `m7` plateaus and rescuing dim wraps), estimates local papyrus fiber orientation & coherence, and produces a calibrated Y-junction merger risk field.
-2. **Stage 2 — Holonomy-Locked Topological Winding & Exact Min-Cut Y-Junction Decoupling** (`src/hololock/cpp/hololock_core.cpp`, `src/hololock/stage2_holonomy.py`, C++20):
-   - Builds a fiber- and junction-weighted surfel graph carrying the discrete winding 1-form $\omega_e \in \{0, \pm 1\}$ with a 5-point minimum-valley barrier.
-   - Solves continuous **Helmholtz-Hodge decomposition** $\min_\phi \sum_e w_e (\phi_v - \phi_u - \omega_e)^2$ so the curl residual concentrates on minimal Y-junction cut edges.
-   - Enumerates every 3-cycle and ray-plaquette 4-cycle in C++20 and iteratively cuts minimal defect edges until **zero short-cycle holonomy violations remain**.
-   - Runs an exact C++20 Dinic **`s-t` minimum-cut neck decoupler** on any remaining self-overlapping patch (capacities damped by Hodge curl residual $\exp(-3.5 r_e)$), cleanly slicing Y-junction necks.
-   - Contracts curl-free single-sheet patches and solves exact global integer windings via C++20 Dinic submodular unit-step L1 min-cut — enforcing $w_v - w_u = \omega_e$ across all surviving edges (**provably zero holonomy defects on cycles of any length**).
-3. **Stage 3 — Coupled Multi-Sheet Elastic `tifxyz` Optimization** (`src/hololock/stage3_mesh.py`, PyTorch-MPS):
-   Parameterizes solved sheets via smooth tilt-aware cylindrical arc-length / isometric PCA tangent projection, bridges small interior holes harmonically, jointly optimizes all adjacent winding sheets with normal-crest attraction + fiber-aligned smoothness + **non-intersection barrier** ($d \ge d_{\min}$), and applies tangential isometric relaxation (`84.3%` of quad edges within 10% of target step).
-4. **Stage 4 — Adaptive Inter-Sheet Voronoi-Clamped Slab Rendering** (`src/hololock/stage4_render.py`):
-   Clamps normal-offset sampling intervals at every `(u, v)` to $[-\min(\Delta, \alpha d_{\text{in}}), +\min(\Delta, \alpha d_{\text{out}})]$ inside each sheet's strict Voronoi cell — achieving **0.00% cross-wrap bleed-through** across all 4 scrolls.
-
----
-
-## Installation & Quick Start
-
-Requires Python 3.11+ and a C++20 compiler (`clang++` or `g++`). Tested on Apple Silicon (M4 Max, PyTorch MPS, `<= 4` CPU threads).
+Use Python 3.11+ with development headers and a C++20 compiler. The build uses standard C++ threads. Tested with Apple Clang 21 on macOS arm64 and GCC 13 on Linux x86_64.
 
 ```bash
-# 1. Create environment and install dependencies
-uv venv --python 3.13 .venv
-uv pip install --python .venv/bin/python -e . pybind11
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install .
+hololock --help
+```
 
-# 2. Build the native C++20 extension (hololock_core)
-.venv/bin/python src/hololock/cpp/build_ext.py
+The default installation supports local crops and mesh validation. For S3 access, figures and testing, install the extras from the source checkout. Set `CXX=clang++` or `CXX=g++` to select the compiler.
 
-# 3. Run unit & integration tests
-PYTHONPATH=src .venv/bin/python tests/test_hololock.py
+```bash
+python -m pip install -e '.[fetch,figures,test]'
+python -m pytest -q tests
+```
 
-# 4. Stream compact S3 subvolumes + ATLAS-15k GT (HTTP range requests, ~123 MB total)
-PYTHONPATH=src .venv/bin/python src/hololock/fetch_data.py
+The wheel and editable install build the extension automatically. To force an in-place rebuild after editing a header, install `setuptools>=77` and `pybind11>=2.13` in the active environment, then run `python src/hololock/cpp/build_ext.py`.
 
-# 5. Run full 4-scroll benchmark + 5 component ablations + generate figures
-.venv/bin/python benchmarks/run_benchmarks.py
-.venv/bin/python benchmarks/make_figures.py
+## Trace a cached crop
+
+The NPZ must contain aligned uint8 `ct` and `m7` arrays in ZYX order. The JSON supplies `lo_xyz` and one umbilicus XY pair per slice under `umbilicus_data.local_xy_at_z`.
+
+```bash
+hololock trace --input-npz data/cache/PHerc0800.npz \
+  --meta-json data/cache/PHerc0800_meta.json --out-dir outputs/run_pherc0800
+hololock validate-tifxyz outputs/run_pherc0800/tifxyz
+```
+
+The CLI writes a timing report and up to 40 of the largest grids. Each directory contains `x.tif`, `y.tif`, `z.tif`, `winding.tif` and `meta.json`. The Python API `hololock.pipeline.run_hololock` returns all grids and the winding graph.
+
+## Reproduce the benchmark
+
+Use the source checkout with the extras installed. Skip the fetch step when the four cached crops, metadata and GT archives are already present in `data/cache`. Choose an empty output directory for each run.
+
+```bash
+python src/hololock/fetch_data.py
+python benchmarks/run_benchmarks.py --output-dir /tmp/hololock-run
+hololock validate-tifxyz /tmp/hololock-run/tifxyz
+python benchmarks/make_figures.py --results-dir /tmp/hololock-run
 ```
 
 ### Trace Any Public Vesuvius S3 OME-Zarr Subvolume
 
 ```bash
-PYTHONPATH=src .venv/bin/python -m hololock.cli trace \
+hololock trace \
   --ct-zarr PHerc0125/volumes/20250821151825-9.362um-1.2m-113keV-masked.zarr/0 \
   --m7-zarr PHerc0125/representations/predictions/surfaces/20250821151825-surface-20260413222639-surface-m7-L0-th0.2.zarr/0 \
   --umbilicus PHerc0125/representations/umbilicus/20250821151825-umbilicus-20260808111524.json \
@@ -88,26 +67,32 @@ PYTHONPATH=src .venv/bin/python -m hololock.cli trace \
   --scroll PHerc0125 --out-dir outputs/run_pherc0125
 
 # Audit exported VC3D tifxyz directories
-PYTHONPATH=src .venv/bin/python -m hololock.cli validate-tifxyz outputs/run_pherc0125/tifxyz
+hololock validate-tifxyz outputs/run_pherc0125/tifxyz
 ```
 
 ---
 
-## Repository Layout
+## How it works
 
-- `src/hololock/cpp/hololock_core.cpp` — C++20 cycle holonomy locker, exact Dinic L1 winding solver, reweighted min-cut, and Y-junction `s-t` min-cut decoupler
-- `src/hololock/stage1_crest.py` — PyTorch-MPS 3D Hessian sheetness, structure tensor, fiber field, and Y-junction risk detector
-- `src/hololock/stage2_holonomy.py` — Helmholtz-Hodge decomposition, cycle locking, min-cut neck decoupling, patch contraction, exact winding solve
-- `src/hololock/stage3_mesh.py` — Coupled multi-sheet optimization, isometric relaxation, VC3D `tifxyz` export
-- `src/hololock/stage4_render.py` — Adaptive inter-sheet Voronoi-clamped slab rendering
-- `src/hololock/tifxyz_io.py` — VC3D-compatible `tifxyz` reader, writer, and integrity validator
-- `src/hololock/fetch_data.py` — On-demand S3 OME-Zarr + HTTP range `ATLAS-15k` streamer
-- `src/hololock/cli.py` — Standalone `hololock` CLI (`trace`, `validate-tifxyz`)
-- `baselines/baseline_a_growpatch.py` — Baseline A (`m7` + GrowPatch connected components)
-- `baselines/baseline_b_herculex.py` — Baseline B (`HerculeX`-style patch-contracted 8-draw reweighted min-cut)
-- `src/eval/metrics.py` — Multi-scroll evaluator against `ATLAS-15k` GT and topological invariants
-- `benchmarks/run_benchmarks.py`, `benchmarks/make_figures.py` — Benchmark runner and publication figure generator
-- `tests/test_hololock.py` — Unit and integration test suite
+1. **Crest detection.** Separable Gaussian filters and analytic 3 × 3 eigensolves produce multiscale Hessian sheetness, structure tensors and junction risk. A normal profile refines each crest before spatial deduplication.
+2. **Winding and sheet separation.** A spatial index finds tangent and outward ray links. A Hodge solve scores winding residuals. The cycle locker enumerates triangles and mixed quadrilaterals once and updates defect counts as edges fall away. Dinic cuts separate overlapping patches and optimize integer windings. Every retained link agrees with the winding difference. A constrained maximum-weight forest uses uncut links to form mesh charts, rejecting overlapping layers and excessive normal dispersion.
+3. **Mesh optimization.** Cylindrical or PCA coordinates define a regular grid. Tangent correction compensates for asymmetric interpolation near gaps. The solver fits peaks in the combined CT and probability profile while balancing fiber-aligned smoothness, edge lengths and a soft inter-sheet barrier. Tangential relaxation brings 92.96% of grid edges within 10% of their target length.
+4. **Rendering.** Each slab is clipped by projected clearance and by the normal-ray bisectors of nearby vertices from other grids, including sub-voxel gaps. The renderer combines a center-weighted mean and upper quartile of CT samples.
+
+## Side-by-Side Visual Comparisons
+
+### Cross-Section Sheet Tracing (4 Scrolls, XY Slice `z=96`)
+![Cross-section sheet tracing comparison across 4 scrolls](docs/figures/cross_sections_4scrolls.png)
+
+### Flattened Recto CT Strips (Largest Sheet per Method)
+Each panel shows the largest grid for that run. The labels report the method's scores on the entire crop.
+![Flattened recto CT strips across 4 scrolls](docs/figures/flattened_strips_4scrolls.png)
+
+### Multi-Scroll Quantitative Summary & Component Ablation
+![Benchmark summary bar plots](docs/figures/benchmark_summary.png)
+![Component ablation chart](docs/figures/ablation_chart.png)
+
+---
 
 ## License & Data Attribution
 

@@ -39,6 +39,8 @@ def run_hololock(
     method_name: str = "HoloLock",
     export_tifxyz_dir: str | Path | None = None,
     use_mps: bool = True,
+    use_chart_partition=True,
+    use_ct_refine=True,
 ) -> SheetResult:
     t0 = time.perf_counter()
 
@@ -81,6 +83,7 @@ def run_hololock(
         use_hodge_holonomy=use_hodge_holonomy,
         min_sheet_surfels=min_sheet_surfels,
         consolidation_merge=consolidation_merge,
+        use_chart_partition=use_chart_partition,
     )
     s2_time = time.perf_counter() - t2
 
@@ -94,6 +97,7 @@ def run_hololock(
         step_vx=mesh_step_vx,
         use_coupled_opt=use_coupled_opt,
         d_min_vx=d_min_vx,
+        use_ct_refine=use_ct_refine and use_ct_enhance,
         use_mps=use_mps,
     )
     s3_time = time.perf_counter() - t3
