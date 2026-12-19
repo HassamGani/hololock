@@ -50,6 +50,32 @@ def test_wsm_gates_both_tangent_cues_and_keeps_relative_rays():
     assert kept["v"].tolist() == [1, 4]
 
 
+def test_wsm_atlas_v14_q_tensor_and_optional_embedding(tmp_path):
+    # Atlas v14 / WSM v3 outputs (band, Q, phi_192) without a dedicated embedding head.
+    path = tmp_path / "atlas_v14.npz"
+    band = np.zeros((4, 4, 4), np.float32)
+    n_zyx = np.array([0.0, 0.6, 0.8], dtype=np.float32)[:, None, None, None]
+    third = 1.0 / 3.0
+    q = np.empty((5, 4, 4, 4), np.float32)
+    q[0] = n_zyx[0] * n_zyx[0] - third
+    q[1] = n_zyx[1] * n_zyx[1] - third
+    q[2] = n_zyx[0] * n_zyx[1]
+    q[3] = n_zyx[0] * n_zyx[2]
+    q[4] = n_zyx[1] * n_zyx[2]
+    np.savez(path, band=band, Q=q, phi_192=np.zeros((4, 4, 4), np.float32))
+    wsm = load_wsm_npz(path)
+    assert wsm["embedding"] is None
+    np.testing.assert_allclose(np.abs(wsm["normal"][:, 2, 2, 2]), [0.8, 0.6, 0.0], atol=1e-4)
+    # Boundary clamping + phase-only tangent gate when embedding is omitted
+    graph = dict(u=np.array([0, 0]), v=np.array([1, 2]), kind=np.array([0, 0]))
+    pos = np.array([[10.0, 2.0, 2.0], [10.0, 2.0, 2.0], [0.0, 2.0, 2.0]], np.float32)
+    phase = np.zeros((4, 4, 4), np.float32)
+    phase[2, 2, 0] = 1.0
+    wsm["phase"] = phase
+    kept = filter_wsm_links(graph, pos, wsm)
+    assert kept["v"].tolist() == [1]
+
+
 def test_wsm_repeated_phase_planes_cli(tmp_path, monkeypatch):
     band = np.zeros((30, 30, 144), np.float32)
     band[..., 3::12] = 1

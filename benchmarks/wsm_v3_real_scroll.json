@@ -1,0 +1,159 @@
+{
+  "scroll": "PHerc0841_w00",
+  "voxel_um": 9.366,
+  "prize_allowed": true,
+  "wsm_checkpoint": {
+    "repo": "scrollprize/winding_surface_model_v3",
+    "sha": "c465422ef757649cbe3e4c9e0c98316129453e71",
+    "file": "winding_surface_model_v3.pt",
+    "step": 29000
+  },
+  "single_192_cube": {
+    "shape_zyx": [
+      192,
+      192,
+      192
+    ],
+    "runtime_s": 1.136,
+    "num_sheets": 67,
+    "num_surfels": 22122,
+    "hol_init_tri_bad": 0,
+    "hol_init_quad_bad": 798,
+    "hol_final_tri_bad": 0,
+    "hol_final_quad_bad": 0,
+    "tifxyz": {
+      "valid_count": 40,
+      "total_exported": 40,
+      "unique_windings_exported": 23,
+      "winding_span_exported": 23,
+      "iso10": 0.9345,
+      "edge_stretch_med": 0.0123
+    },
+    "spiral_fitting": {
+      "ok": true,
+      "format_version": 1,
+      "coordinate_order": "zyx",
+      "num_rays": 16184,
+      "num_crossings": 32368,
+      "arrays_verified": 6,
+      "fingerprint": "6c4091879f4315b56dec8eb8f7d52c9c5c680343ccdb58c83bdd45725512c926"
+    },
+    "raw_phi_span_at_band": 25.8
+  },
+  "tiled_full_greek_roi": {
+    "inference": {
+      "reused": true,
+      "shape_zyx": [
+        616,
+        388,
+        592
+      ],
+      "num_tiles": 48,
+      "inference_s": 0.0
+    },
+    "shape_zyx": [
+      616,
+      388,
+      592
+    ],
+    "hololock_runtime_s": 40.25,
+    "num_surfels": 384763,
+    "num_sheets": 1051,
+    "unique_windings_active": 37,
+    "winding_span_active": 37,
+    "dup_wrap_violation_rate": 8e-05,
+    "slab_bleed_through_rate": 0.0,
+    "hol_init_tri_bad": 0,
+    "hol_init_quad_bad": 14666,
+    "hol_final_tri_bad": 0,
+    "hol_final_quad_bad": 4064,
+    "retained_edges": 1922593,
+    "retained_inconsistent_edges": 0,
+    "retained_cycle_holonomy": {
+      "tri_total": 80000,
+      "tri_bad": 0,
+      "tri_defect_rate": 0.0,
+      "quad_total": 50000,
+      "quad_bad": 0,
+      "quad_defect_rate": 0.0,
+      "cycle_defect_rate": 0.0
+    },
+    "hodge_curl_edges_cut": 1795,
+    "mincut_neck_edges_cut": 2896,
+    "inconsistent_dropped": 161149,
+    "tifxyz": {
+      "valid_count": 40,
+      "total_exported": 40,
+      "unique_windings_exported": 15,
+      "winding_span_exported": 17,
+      "iso10": 0.8271,
+      "edge_stretch_med": 0.0194
+    },
+    "spiral_fitting": {
+      "ok": true,
+      "format_version": 1,
+      "coordinate_order": "zyx",
+      "num_rays": 184991,
+      "num_crossings": 369982,
+      "arrays_verified": 6,
+      "fingerprint": "63f2837f542d175d6ab0ae7c0155b584dc161b33d992d5ca33f67b350e217e20"
+    },
+    "raw_wsm_phase_on_w00": {
+      "std_wraps": 0.719,
+      "span_p90_p10_wraps": 1.971,
+      "single_wrap_majority_frac": 0.6993,
+      "distinct_rounded_wraps_on_w00": 5
+    }
+  },
+  "reader_v3_ink_eval": {
+    "common_valid_px": 261839,
+    "common_valid_frac": 0.9988,
+    "ref_vs_2p4um": {
+      "corr": 0.8159,
+      "cnr": 5.838,
+      "roc_auc": 0.9961,
+      "dice_top15": 0.7523,
+      "false_ink_bg": 0.0393
+    },
+    "wsm_hololock_vs_ref": {
+      "corr": 0.8327,
+      "cnr": 4.841,
+      "roc_auc": 0.9931,
+      "dice_top15": 0.7179,
+      "false_ink_bg": 0.0463,
+      "surf_dist_med_vx": 2.116,
+      "signed_offset_med_vx": 0.34,
+      "snap_shift_med_vx": 0.0,
+      "bleed_frac": 0.0
+    },
+    "wsm_hololock_vs_2p4um": {
+      "corr": 0.8236,
+      "cnr": 3.962,
+      "roc_auc": 0.9954,
+      "dice_top15": 0.7567,
+      "false_ink_bg": 0.1071,
+      "surf_dist_med_vx": 2.116,
+      "signed_offset_med_vx": 0.34,
+      "snap_shift_med_vx": 0.0,
+      "bleed_frac": 0.0
+    },
+    "wsm_hololock_rectosnap_vs_2p4um": {
+      "corr": 0.7539,
+      "cnr": 2.99,
+      "roc_auc": 0.9858,
+      "dice_top15": 0.7351,
+      "false_ink_bg": 0.1909,
+      "surf_dist_med_vx": 2.309,
+      "signed_offset_med_vx": -1.121,
+      "snap_shift_med_vx": -1.356,
+      "bleed_frac": 0.0
+    },
+    "depth_reversal_control": {
+      "fwd_fg_minus_bg": 0.4356,
+      "rev_fg_minus_bg": 0.0687,
+      "contrast_drop_pct": 84.2,
+      "fwd_auc": 0.9956,
+      "rev_auc": 0.6616
+    }
+  }
+}
