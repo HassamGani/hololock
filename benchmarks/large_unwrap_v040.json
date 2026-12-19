@@ -1,0 +1,180 @@
+{
+  "scroll": "PHerc1447_w058_1536",
+  "voxel_um": 8.64,
+  "volume_shape_zyx": [
+    1536,
+    512,
+    512
+  ],
+  "physical_size_mm": [
+    13.27,
+    4.42,
+    4.42
+  ],
+  "global_bounds_xyz": [
+    [
+      2208,
+      2816,
+      12752
+    ],
+    [
+      2720,
+      3328,
+      14288
+    ]
+  ],
+  "reserved_z_min": 16198,
+  "prize_allowed": true,
+  "drive_volume_npz": "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/PHerc1447_w058_1536.npz",
+  "drive_outputs_dir": "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/pherc1447_w058_1536_out",
+  "unwrap": {
+    "slabs": [
+      [
+        0,
+        384
+      ],
+      [
+        288,
+        672
+      ],
+      [
+        576,
+        960
+      ],
+      [
+        864,
+        1248
+      ],
+      [
+        1152,
+        1536
+      ]
+    ],
+    "per_seam": [
+      {
+        "seam": "s0-s1",
+        "overlap_z": [
+          288,
+          384
+        ],
+        "matched_surfel_pairs": 35335,
+        "matched_sheet_links": 168,
+        "resid_med_vx": 0.015,
+        "resid_p90_vx": 1.407
+      },
+      {
+        "seam": "s1-s2",
+        "overlap_z": [
+          576,
+          672
+        ],
+        "matched_surfel_pairs": 42923,
+        "matched_sheet_links": 131,
+        "resid_med_vx": 0.023,
+        "resid_p90_vx": 1.734
+      },
+      {
+        "seam": "s2-s3",
+        "overlap_z": [
+          864,
+          960
+        ],
+        "matched_surfel_pairs": 48022,
+        "matched_sheet_links": 80,
+        "resid_med_vx": 0.004,
+        "resid_p90_vx": 0.999
+      },
+      {
+        "seam": "s3-s4",
+        "overlap_z": [
+          1152,
+          1248
+        ],
+        "matched_surfel_pairs": 46766,
+        "matched_sheet_links": 100,
+        "resid_med_vx": 0.007,
+        "resid_p90_vx": 0.037
+      }
+    ],
+    "num_slab_sheets": 1391,
+    "num_stitched_sheets": 600,
+    "sheets_spanning_full_height": 17,
+    "sheets_ge_0p5cm2": 4,
+    "sheets_ge_1cm2": 0,
+    "total_area_cm2": 15.379,
+    "largest_sheet_cm2": 0.591,
+    "top5_sheet_areas_cm2": [
+      0.591,
+      0.551,
+      0.526,
+      0.504,
+      0.469
+    ],
+    "unique_windings_active": 35,
+    "winding_span_active": 36,
+    "seam_links": 479,
+    "seam_winding_consistency": 1.0,
+    "seam_init_bad_quad": 263,
+    "seam_final_bad_quad": 0,
+    "seam_resid_med_vx": 0.009,
+    "seam_resid_p90_vx": 1.351,
+    "seam_resid_med_um": 0.08,
+    "retained_edges": 4570795,
+    "retained_inconsistent_edges": 0,
+    "retained_cycle_holonomy": {
+      "tri_total": 80000,
+      "tri_bad": 0,
+      "tri_defect_rate": 0.0,
+      "quad_total": 50000,
+      "quad_bad": 0,
+      "quad_defect_rate": 0.0,
+      "cycle_defect_rate": 0.0
+    },
+    "dup_wrap_violation_rate": 0.00025,
+    "iso10": 0.5835,
+    "edge_stretch_med": 0.0708,
+    "slab_bleed_through_rate": 0.0,
+    "tifxyz_audit": {
+      "valid_count": 40,
+      "total_exported": 40
+    },
+    "spiral_fitting": {
+      "ok": true,
+      "format_version": 1,
+      "coordinate_order": "zyx",
+      "num_rays": 148673,
+      "num_crossings": 297346,
+      "arrays_verified": 6,
+      "fingerprint": "e778df170dc70a12b4722b57980b16b0ee5a02738066bb4c2da35eedb6f2c434"
+    },
+    "wall_clock_s": 141.66,
+    "throughput_cm2_per_s": 0.1086
+  },
+  "w058_ref_alignment": {
+    "matched_surfels_within_4vx": 5891,
+    "dominant_sheet_id": 5,
+    "dominant_sheet_fraction": 0.9107
+  },
+  "reader_v3_ink_eval": {
+    "common_valid_px": 258846,
+    "common_valid_frac": 0.9874,
+    "hololock_1536_mls_voronoi": {
+      "corr": 0.7284,
+      "cnr": 3.913,
+      "roc_auc": 0.9658,
+      "dice_top15": 0.616,
+      "false_ink_bg": 0.0493,
+      "surf_dist_med_vx": 2.441,
+      "signed_offset_med_vx": 1.896,
+      "snap_shift_med_vx": 0.0,
+      "bleed_frac": 0.0
+    },
+    "depth_reversal_control": {
+      "fwd_fg_minus_bg": 0.3549,
+      "rev_fg_minus_bg": -0.002,
+      "contrast_drop_pct": 100.6,
+      "fwd_auc": 0.9735,
+      "rev_auc": 0.581
+    }
+  }
+}

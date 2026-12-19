@@ -1,4 +1,4 @@
-"""End-to-end HoloLock v0.4.0 Track A: Real `scrollprize/winding_surface_model_v3` ->
+"""End-to-end HoloLock v0.4.0: Real `scrollprize/winding_surface_model_v3` ->
 `hololock trace --mode wsm --export-spiral` -> `Reader-V3` on PHerc0841 w00 (9.366 um).
 
 Strictly prize-allowed, unseen scroll by Reader-V3, zero synthetic arrays.
@@ -536,7 +536,7 @@ def main() -> None:
         ax.set_yticks([])
 
     fig.suptitle(
-        "HoloLock v0.4.0 Track A: Real scrollprize/winding_surface_model_v3 → hololock trace --mode wsm → Reader-V3 (PHerc0841 w00)",
+        "HoloLock v0.4.0: Real scrollprize/winding_surface_model_v3 → hololock trace --mode wsm → Reader-V3 (PHerc0841 w00)",
         fontsize=13.0, fontweight="bold", y=0.978,
     )
     fig.subplots_adjust(left=0.02, right=0.985, top=0.895, bottom=0.025, wspace=0.09, hspace=0.20)
