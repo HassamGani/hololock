@@ -1,0 +1,442 @@
+{
+  "schema": "ScrollPrize/villa winding_inference_crossings v1",
+  "villa_reference": "spiral-fitting/winding_supervision.py (ray_orientation + Huber relative-winding loss)",
+  "wsm_checkpoint": "scrollprize/winding_surface_model_v3 (step 29000)",
+  "PHerc0841_w00": {
+    "shape_zyx": [
+      616,
+      388,
+      592
+    ],
+    "voxel_um": 9.366,
+    "prize_allowed": true,
+    "methods": {
+      "Raw_WSM_v3_crossings": {
+        "spiral_store": {
+          "ok": true,
+          "format_version": 1,
+          "coordinate_order": "zyx",
+          "num_rays": 28812,
+          "num_crossings": 200688,
+          "arrays_verified": 6,
+          "fingerprint": "ada83dbe26358aea8ad311badb8e0933a45795ef77d73a86d929ef6f8a4538dd"
+        },
+        "ray_stats": {
+          "phase_sign_applied": -1.0,
+          "num_rays": 28812,
+          "num_crossings": 200688,
+          "total_adjacent_steps": 171876,
+          "non_unit_step_frac": 0.239,
+          "missed_wrap_frac_dw0": 0.1995,
+          "double_jump_frac_dw2p": 0.0382,
+          "sign_reversal_frac_neg": 0.0013,
+          "max_consec_wraps": 11,
+          "med_consec_wraps": 4.0,
+          "med_ray_span_wraps": 6.0,
+          "max_ray_span_wraps": 12
+        },
+        "villa_flip_rate": 0.0,
+        "spiral_fit": {
+          "fit_huber_loss": 0.056,
+          "resid_mean_wraps": 0.3273,
+          "resid_p50_wraps": 0.2549,
+          "resid_p95_wraps": 1.0314,
+          "dr_per_wrap_vx": 13.421
+        },
+        "gt_eval": {
+          "w00_touch_endpoints": 7082,
+          "w00_same_wrap_pairs": 58,
+          "w00_same_wrap_jump_error_rate": 1.0,
+          "w00_majority_winding_frac": 0.6726,
+          "w00_distinct_windings_ge1pct": 4,
+          "spiral_w00_std_wraps": 3.1326,
+          "spiral_w00_p90_p10_wraps": 8.1003,
+          "w00_same_wrap_false_pair_rate_per_1k": 8.19
+        },
+        "non_unit_step_frac": 0.239,
+        "max_consec_wraps": 11
+      },
+      "Unlocked_m7_rays": {
+        "runtime_s": 27.76,
+        "spiral_store": {
+          "ok": true,
+          "format_version": 1,
+          "coordinate_order": "zyx",
+          "num_rays": 4026,
+          "num_crossings": 8052,
+          "arrays_verified": 6,
+          "fingerprint": "f549e84050d1697fcd48c86b776a95b97fe1cf36b8b44daf4824043dc3756dc8"
+        },
+        "chain_stats": {
+          "total_edges": 1905623,
+          "inconsistent_edges": 0,
+          "inconsistent_edge_rate": 0.0,
+          "cycle_holonomy": {
+            "tri_total": 80000,
+            "tri_bad": 0,
+            "tri_defect_rate": 0.0,
+            "quad_total": 50000,
+            "quad_bad": 0,
+            "quad_defect_rate": 0.0,
+            "cycle_defect_rate": 0.0
+          },
+          "max_consec_wrap_chain": 4,
+          "unique_windings_active": 7,
+          "winding_span_active": 7,
+          "active_surfels": 289650,
+          "init_tri_bad": 0,
+          "init_quad_bad": 0,
+          "final_tri_bad": 0,
+          "final_quad_bad": 0
+        },
+        "villa_flip_rate": 0.0152,
+        "spiral_fit": {
+          "fit_huber_loss": 0.0768,
+          "resid_mean_wraps": 0.4175,
+          "resid_p50_wraps": 0.3526,
+          "resid_p95_wraps": 1.0357,
+          "dr_per_wrap_vx": 18.377
+        },
+        "gt_eval": {
+          "w00_touch_endpoints": 0,
+          "w00_same_wrap_pairs": 0,
+          "w00_same_wrap_jump_error_rate": 0.0,
+          "w00_majority_winding_frac": 0.0,
+          "w00_distinct_windings_ge1pct": 0,
+          "spiral_w00_std_wraps": 2.2871,
+          "spiral_w00_p90_p10_wraps": 5.9143
+        },
+        "non_unit_step_frac": 0.0,
+        "max_consec_wraps": 4
+      },
+      "HoloLock_m7": {
+        "runtime_s": 66.709,
+        "spiral_store": {
+          "ok": true,
+          "format_version": 1,
+          "coordinate_order": "zyx",
+          "num_rays": 19052,
+          "num_crossings": 38104,
+          "arrays_verified": 6,
+          "fingerprint": "656fba9f38db159f08f7cbfbfccd5cf104bcfc07b01bd67e0d4b55702b1aa7f5"
+        },
+        "chain_stats": {
+          "total_edges": 1832437,
+          "inconsistent_edges": 0,
+          "inconsistent_edge_rate": 0.0,
+          "cycle_holonomy": {
+            "tri_total": 80000,
+            "tri_bad": 0,
+            "tri_defect_rate": 0.0,
+            "quad_total": 50000,
+            "quad_bad": 0,
+            "quad_defect_rate": 0.0,
+            "cycle_defect_rate": 0.0
+          },
+          "max_consec_wrap_chain": 8,
+          "unique_windings_active": 14,
+          "winding_span_active": 14,
+          "active_surfels": 285982,
+          "init_tri_bad": 114,
+          "init_quad_bad": 13489,
+          "final_tri_bad": 0,
+          "final_quad_bad": 2000
+        },
+        "villa_flip_rate": 0.0075,
+        "spiral_fit": {
+          "fit_huber_loss": 0.0781,
+          "resid_mean_wraps": 0.4233,
+          "resid_p50_wraps": 0.3672,
+          "resid_p95_wraps": 1.0127,
+          "dr_per_wrap_vx": 19.334
+        },
+        "gt_eval": {
+          "w00_touch_endpoints": 0,
+          "w00_same_wrap_pairs": 0,
+          "w00_same_wrap_jump_error_rate": 0.0,
+          "w00_majority_winding_frac": 0.0,
+          "w00_distinct_windings_ge1pct": 0,
+          "spiral_w00_std_wraps": 2.1771,
+          "spiral_w00_p90_p10_wraps": 5.6291
+        },
+        "non_unit_step_frac": 0.0,
+        "max_consec_wraps": 8
+      },
+      "HoloLock_WSM": {
+        "runtime_s": 59.87,
+        "spiral_store": {
+          "ok": true,
+          "format_version": 1,
+          "coordinate_order": "zyx",
+          "num_rays": 116446,
+          "num_crossings": 232892,
+          "arrays_verified": 6,
+          "fingerprint": "9e96202f0ea17a3d8a3aade9408f900a55af45f50d2bb5b328a4538f8314847a"
+        },
+        "chain_stats": {
+          "total_edges": 2650909,
+          "inconsistent_edges": 0,
+          "inconsistent_edge_rate": 0.0,
+          "cycle_holonomy": {
+            "tri_total": 80000,
+            "tri_bad": 0,
+            "tri_defect_rate": 0.0,
+            "quad_total": 50000,
+            "quad_bad": 0,
+            "quad_defect_rate": 0.0,
+            "cycle_defect_rate": 0.0
+          },
+          "max_consec_wrap_chain": 15,
+          "unique_windings_active": 29,
+          "winding_span_active": 29,
+          "active_surfels": 387388,
+          "init_tri_bad": 0,
+          "init_quad_bad": 16982,
+          "final_tri_bad": 0,
+          "final_quad_bad": 5476
+        },
+        "villa_flip_rate": 0.0199,
+        "spiral_fit": {
+          "fit_huber_loss": 0.0843,
+          "resid_mean_wraps": 0.4494,
+          "resid_p50_wraps": 0.3816,
+          "resid_p95_wraps": 1.1077,
+          "dr_per_wrap_vx": 14.214
+        },
+        "gt_eval": {
+          "w00_touch_endpoints": 33,
+          "w00_same_wrap_pairs": 0,
+          "w00_same_wrap_jump_error_rate": 0.0,
+          "w00_majority_winding_frac": 1.0,
+          "w00_distinct_windings_ge1pct": 1,
+          "spiral_w00_std_wraps": 2.9531,
+          "spiral_w00_p90_p10_wraps": 7.6392,
+          "w00_same_wrap_false_pair_rate_per_1k": 0.0
+        },
+        "non_unit_step_frac": 0.0,
+        "max_consec_wraps": 15
+      }
+    }
+  },
+  "PHerc0125": {
+    "shape_zyx": [
+      192,
+      384,
+      384
+    ],
+    "voxel_um": 9.362,
+    "reserved_z_min": 13893,
+    "prize_allowed": true,
+    "atlas_gt_wraps": 20,
+    "atlas_gt_nodes": 220582,
+    "methods": {
+      "Raw_WSM_v3_crossings": {
+        "spiral_store": {
+          "ok": true,
+          "format_version": 1,
+          "coordinate_order": "zyx",
+          "num_rays": 28337,
+          "num_crossings": 214425,
+          "arrays_verified": 6,
+          "fingerprint": "b7b4930db37f4a8d2e4fb9f28af57485ffc8a0ae6eb47cc6cc0c859039f1ebc4"
+        },
+        "ray_stats": {
+          "phase_sign_applied": -1.0,
+          "num_rays": 28337,
+          "num_crossings": 214425,
+          "total_adjacent_steps": 186088,
+          "non_unit_step_frac": 0.248,
+          "missed_wrap_frac_dw0": 0.2217,
+          "double_jump_frac_dw2p": 0.0262,
+          "sign_reversal_frac_neg": 0.0,
+          "max_consec_wraps": 10,
+          "med_consec_wraps": 4.0,
+          "med_ray_span_wraps": 7.0,
+          "max_ray_span_wraps": 10
+        },
+        "villa_flip_rate": 0.0,
+        "spiral_fit": {
+          "fit_huber_loss": 0.0319,
+          "resid_mean_wraps": 0.2211,
+          "resid_p50_wraps": 0.1835,
+          "resid_p95_wraps": 0.6329,
+          "dr_per_wrap_vx": 12.248
+        },
+        "gt_eval": {
+          "gt_matched_pairs": 10019,
+          "same_wrap_pairs": 335,
+          "cross_wrap_pairs": 9684,
+          "same_wrap_jump_error_rate": 1.0,
+          "cross_wrap_sign_agreement": 1.0,
+          "pairwise_winding_agreement": 0.9666,
+          "spiral_gt_wrap_std_wraps": 1.4135,
+          "same_wrap_false_pair_frac": 0.0334
+        },
+        "non_unit_step_frac": 0.248,
+        "max_consec_wraps": 10
+      },
+      "Unlocked_m7_rays": {
+        "runtime_s": 3.275,
+        "spiral_store": {
+          "ok": true,
+          "format_version": 1,
+          "coordinate_order": "zyx",
+          "num_rays": 8018,
+          "num_crossings": 16036,
+          "arrays_verified": 6,
+          "fingerprint": "9c593117f93cf076984f529706a8c098bd99dbdde7d6b6dcda2d3b05041999d4"
+        },
+        "chain_stats": {
+          "total_edges": 344487,
+          "inconsistent_edges": 0,
+          "inconsistent_edge_rate": 0.0,
+          "cycle_holonomy": {
+            "tri_total": 80000,
+            "tri_bad": 0,
+            "tri_defect_rate": 0.0,
+            "quad_total": 50000,
+            "quad_bad": 0,
+            "quad_defect_rate": 0.0,
+            "cycle_defect_rate": 0.0
+          },
+          "max_consec_wrap_chain": 4,
+          "unique_windings_active": 7,
+          "winding_span_active": 7,
+          "active_surfels": 56777,
+          "init_tri_bad": 0,
+          "init_quad_bad": 0,
+          "final_tri_bad": 0,
+          "final_quad_bad": 0
+        },
+        "villa_flip_rate": 0.0,
+        "spiral_fit": {
+          "fit_huber_loss": 0.0485,
+          "resid_mean_wraps": 0.3016,
+          "resid_p50_wraps": 0.2862,
+          "resid_p95_wraps": 0.719,
+          "dr_per_wrap_vx": 16.672
+        },
+        "gt_eval": {
+          "gt_matched_pairs": 573,
+          "same_wrap_pairs": 4,
+          "cross_wrap_pairs": 569,
+          "same_wrap_jump_error_rate": 1.0,
+          "cross_wrap_sign_agreement": 1.0,
+          "pairwise_winding_agreement": 0.993,
+          "spiral_gt_wrap_std_wraps": 1.0351,
+          "same_wrap_false_pair_frac": 0.007
+        },
+        "non_unit_step_frac": 0.0,
+        "max_consec_wraps": 4
+      },
+      "HoloLock_m7": {
+        "runtime_s": 8.076,
+        "spiral_store": {
+          "ok": true,
+          "format_version": 1,
+          "coordinate_order": "zyx",
+          "num_rays": 33167,
+          "num_crossings": 66334,
+          "arrays_verified": 6,
+          "fingerprint": "e7e147f9b4a33ace77718eb9f9736cd9c52ba4812569e10239c64d9f14a1b783"
+        },
+        "chain_stats": {
+          "total_edges": 350402,
+          "inconsistent_edges": 0,
+          "inconsistent_edge_rate": 0.0,
+          "cycle_holonomy": {
+            "tri_total": 80000,
+            "tri_bad": 0,
+            "tri_defect_rate": 0.0,
+            "quad_total": 50000,
+            "quad_bad": 0,
+            "quad_defect_rate": 0.0,
+            "cycle_defect_rate": 0.0
+          },
+          "max_consec_wrap_chain": 14,
+          "unique_windings_active": 25,
+          "winding_span_active": 25,
+          "active_surfels": 54997,
+          "init_tri_bad": 25,
+          "init_quad_bad": 2744,
+          "final_tri_bad": 0,
+          "final_quad_bad": 0
+        },
+        "villa_flip_rate": 0.0,
+        "spiral_fit": {
+          "fit_huber_loss": 0.0364,
+          "resid_mean_wraps": 0.2477,
+          "resid_p50_wraps": 0.2226,
+          "resid_p95_wraps": 0.5654,
+          "dr_per_wrap_vx": 15.582
+        },
+        "gt_eval": {
+          "gt_matched_pairs": 4558,
+          "same_wrap_pairs": 5,
+          "cross_wrap_pairs": 4553,
+          "same_wrap_jump_error_rate": 1.0,
+          "cross_wrap_sign_agreement": 1.0,
+          "pairwise_winding_agreement": 0.9989,
+          "spiral_gt_wrap_std_wraps": 1.1049,
+          "same_wrap_false_pair_frac": 0.0011
+        },
+        "non_unit_step_frac": 0.0,
+        "max_consec_wraps": 14
+      },
+      "HoloLock_WSM": {
+        "runtime_s": 4.368,
+        "spiral_store": {
+          "ok": true,
+          "format_version": 1,
+          "coordinate_order": "zyx",
+          "num_rays": 58196,
+          "num_crossings": 116392,
+          "arrays_verified": 6,
+          "fingerprint": "011fbc9f70f673056c87dfbc53ecf10a1a4489e356bf971cfe6cfd437d04352c"
+        },
+        "chain_stats": {
+          "total_edges": 547842,
+          "inconsistent_edges": 0,
+          "inconsistent_edge_rate": 0.0,
+          "cycle_holonomy": {
+            "tri_total": 80000,
+            "tri_bad": 0,
+            "tri_defect_rate": 0.0,
+            "quad_total": 50000,
+            "quad_bad": 0,
+            "quad_defect_rate": 0.0,
+            "cycle_defect_rate": 0.0
+          },
+          "max_consec_wrap_chain": 27,
+          "unique_windings_active": 39,
+          "winding_span_active": 39,
+          "active_surfels": 80472,
+          "init_tri_bad": 0,
+          "init_quad_bad": 4464,
+          "final_tri_bad": 0,
+          "final_quad_bad": 0
+        },
+        "villa_flip_rate": 0.0,
+        "spiral_fit": {
+          "fit_huber_loss": 0.0306,
+          "resid_mean_wraps": 0.216,
+          "resid_p50_wraps": 0.1709,
+          "resid_p95_wraps": 0.5748,
+          "dr_per_wrap_vx": 10.757
+        },
+        "gt_eval": {
+          "gt_matched_pairs": 3856,
+          "same_wrap_pairs": 130,
+          "cross_wrap_pairs": 3726,
+          "same_wrap_jump_error_rate": 1.0,
+          "cross_wrap_sign_agreement": 1.0,
+          "pairwise_winding_agreement": 0.9663,
+          "spiral_gt_wrap_std_wraps": 1.5963,
+          "same_wrap_false_pair_frac": 0.0337
+        },
+        "non_unit_step_frac": 0.0,
+        "max_consec_wraps": 27
+      }
+    }
+  }
+}

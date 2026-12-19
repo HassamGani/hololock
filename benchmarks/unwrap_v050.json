@@ -1,0 +1,664 @@
+{
+  "command_pherc1447": "hololock unwrap --input-npz PHerc1447_w058_1024x1536.npz --slab-z 448 --overlap-z 84 --tile-xy 576 --overlap-xy 128 --mesh-step 3.0 --max-grids 1600 --max-export 80 --export-spiral --render-fibers",
+  "PHerc1447_w058_1024x1536": {
+    "scroll": "PHerc1447_w058_1024x1536",
+    "voxel_um": 8.64,
+    "volume_shape_zyx": [
+      1536,
+      1024,
+      1024
+    ],
+    "physical_size_mm": [
+      13.27,
+      8.85,
+      8.85
+    ],
+    "global_bounds_xyz": [
+      [
+        2208,
+        2560,
+        12752
+      ],
+      [
+        3232,
+        3584,
+        14288
+      ]
+    ],
+    "reserved_z_min": 16198,
+    "prize_allowed": true,
+    "grid_shape_zyx": [
+      4,
+      2,
+      2
+    ],
+    "num_blocks": 16,
+    "slabs": [
+      [
+        0,
+        448
+      ],
+      [
+        364,
+        812
+      ],
+      [
+        728,
+        1176
+      ],
+      [
+        1092,
+        1536
+      ]
+    ],
+    "y_tiles": [
+      [
+        0,
+        576
+      ],
+      [
+        448,
+        1024
+      ]
+    ],
+    "x_tiles": [
+      [
+        0,
+        576
+      ],
+      [
+        448,
+        1024
+      ]
+    ],
+    "per_seam": [
+      {
+        "seam": "b0-b4",
+        "axis": "z",
+        "overlap": [
+          364,
+          448
+        ],
+        "matched_surfel_pairs": 43147,
+        "matched_sheet_links": 166,
+        "resid_med_vx": 1.404,
+        "resid_p90_vx": 2.999
+      },
+      {
+        "seam": "b0-b2",
+        "axis": "y",
+        "overlap": [
+          448,
+          576
+        ],
+        "matched_surfel_pairs": 48691,
+        "matched_sheet_links": 383,
+        "resid_med_vx": 0.029,
+        "resid_p90_vx": 3.156
+      },
+      {
+        "seam": "b0-b1",
+        "axis": "x",
+        "overlap": [
+          448,
+          576
+        ],
+        "matched_surfel_pairs": 52662,
+        "matched_sheet_links": 173,
+        "resid_med_vx": 1.316,
+        "resid_p90_vx": 2.997
+      },
+      {
+        "seam": "b1-b5",
+        "axis": "z",
+        "overlap": [
+          364,
+          448
+        ],
+        "matched_surfel_pairs": 46203,
+        "matched_sheet_links": 67,
+        "resid_med_vx": 1.398,
+        "resid_p90_vx": 2.999
+      },
+      {
+        "seam": "b1-b3",
+        "axis": "y",
+        "overlap": [
+          448,
+          576
+        ],
+        "matched_surfel_pairs": 60517,
+        "matched_sheet_links": 100,
+        "resid_med_vx": 0.572,
+        "resid_p90_vx": 3.271
+      },
+      {
+        "seam": "b2-b6",
+        "axis": "z",
+        "overlap": [
+          364,
+          448
+        ],
+        "matched_surfel_pairs": 40679,
+        "matched_sheet_links": 213,
+        "resid_med_vx": 1.369,
+        "resid_p90_vx": 2.996
+      },
+      {
+        "seam": "b2-b3",
+        "axis": "x",
+        "overlap": [
+          448,
+          576
+        ],
+        "matched_surfel_pairs": 51445,
+        "matched_sheet_links": 153,
+        "resid_med_vx": 0.122,
+        "resid_p90_vx": 3.114
+      },
+      {
+        "seam": "b3-b7",
+        "axis": "z",
+        "overlap": [
+          364,
+          448
+        ],
+        "matched_surfel_pairs": 39780,
+        "matched_sheet_links": 212,
+        "resid_med_vx": 1.401,
+        "resid_p90_vx": 3.001
+      },
+      {
+        "seam": "b4-b8",
+        "axis": "z",
+        "overlap": [
+          728,
+          812
+        ],
+        "matched_surfel_pairs": 50649,
+        "matched_sheet_links": 86,
+        "resid_med_vx": 1.006,
+        "resid_p90_vx": 2.999
+      },
+      {
+        "seam": "b4-b6",
+        "axis": "y",
+        "overlap": [
+          448,
+          576
+        ],
+        "matched_surfel_pairs": 58802,
+        "matched_sheet_links": 135,
+        "resid_med_vx": 1.411,
+        "resid_p90_vx": 3.229
+      },
+      {
+        "seam": "b4-b5",
+        "axis": "x",
+        "overlap": [
+          448,
+          576
+        ],
+        "matched_surfel_pairs": 64955,
+        "matched_sheet_links": 83,
+        "resid_med_vx": 0.996,
+        "resid_p90_vx": 3.08
+      },
+      {
+        "seam": "b5-b9",
+        "axis": "z",
+        "overlap": [
+          728,
+          812
+        ],
+        "matched_surfel_pairs": 48257,
+        "matched_sheet_links": 78,
+        "resid_med_vx": 0.997,
+        "resid_p90_vx": 2.997
+      },
+      {
+        "seam": "b5-b7",
+        "axis": "y",
+        "overlap": [
+          448,
+          576
+        ],
+        "matched_surfel_pairs": 57300,
+        "matched_sheet_links": 131,
+        "resid_med_vx": 1.413,
+        "resid_p90_vx": 3.306
+      },
+      {
+        "seam": "b6-b10",
+        "axis": "z",
+        "overlap": [
+          728,
+          812
+        ],
+        "matched_surfel_pairs": 39804,
+        "matched_sheet_links": 163,
+        "resid_med_vx": 1.295,
+        "resid_p90_vx": 2.997
+      },
+      {
+        "seam": "b6-b7",
+        "axis": "x",
+        "overlap": [
+          448,
+          576
+        ],
+        "matched_surfel_pairs": 51501,
+        "matched_sheet_links": 162,
+        "resid_med_vx": 0.988,
+        "resid_p90_vx": 3.164
+      },
+      {
+        "seam": "b7-b11",
+        "axis": "z",
+        "overlap": [
+          728,
+          812
+        ],
+        "matched_surfel_pairs": 37983,
+        "matched_sheet_links": 233,
+        "resid_med_vx": 1.012,
+        "resid_p90_vx": 2.994
+      },
+      {
+        "seam": "b8-b12",
+        "axis": "z",
+        "overlap": [
+          1092,
+          1176
+        ],
+        "matched_surfel_pairs": 51497,
+        "matched_sheet_links": 115,
+        "resid_med_vx": 1.005,
+        "resid_p90_vx": 2.999
+      },
+      {
+        "seam": "b8-b10",
+        "axis": "y",
+        "overlap": [
+          448,
+          576
+        ],
+        "matched_surfel_pairs": 62219,
+        "matched_sheet_links": 99,
+        "resid_med_vx": 1.41,
+        "resid_p90_vx": 3.147
+      },
+      {
+        "seam": "b8-b9",
+        "axis": "x",
+        "overlap": [
+          448,
+          576
+        ],
+        "matched_surfel_pairs": 61355,
+        "matched_sheet_links": 52,
+        "resid_med_vx": 0.999,
+        "resid_p90_vx": 3.166
+      },
+      {
+        "seam": "b9-b13",
+        "axis": "z",
+        "overlap": [
+          1092,
+          1176
+        ],
+        "matched_surfel_pairs": 45150,
+        "matched_sheet_links": 98,
+        "resid_med_vx": 1.35,
+        "resid_p90_vx": 2.999
+      },
+      {
+        "seam": "b9-b11",
+        "axis": "y",
+        "overlap": [
+          448,
+          576
+        ],
+        "matched_surfel_pairs": 46057,
+        "matched_sheet_links": 177,
+        "resid_med_vx": 1.544,
+        "resid_p90_vx": 3.162
+      },
+      {
+        "seam": "b10-b14",
+        "axis": "z",
+        "overlap": [
+          1092,
+          1176
+        ],
+        "matched_surfel_pairs": 43023,
+        "matched_sheet_links": 182,
+        "resid_med_vx": 1.391,
+        "resid_p90_vx": 3.004
+      },
+      {
+        "seam": "b10-b11",
+        "axis": "x",
+        "overlap": [
+          448,
+          576
+        ],
+        "matched_surfel_pairs": 42403,
+        "matched_sheet_links": 114,
+        "resid_med_vx": 1.071,
+        "resid_p90_vx": 3.16
+      },
+      {
+        "seam": "b11-b15",
+        "axis": "z",
+        "overlap": [
+          1092,
+          1176
+        ],
+        "matched_surfel_pairs": 40374,
+        "matched_sheet_links": 163,
+        "resid_med_vx": 1.53,
+        "resid_p90_vx": 3.155
+      },
+      {
+        "seam": "b12-b14",
+        "axis": "y",
+        "overlap": [
+          448,
+          576
+        ],
+        "matched_surfel_pairs": 60032,
+        "matched_sheet_links": 160,
+        "resid_med_vx": 1.384,
+        "resid_p90_vx": 3.119
+      },
+      {
+        "seam": "b12-b13",
+        "axis": "x",
+        "overlap": [
+          448,
+          576
+        ],
+        "matched_surfel_pairs": 57859,
+        "matched_sheet_links": 150,
+        "resid_med_vx": 1.232,
+        "resid_p90_vx": 3.03
+      },
+      {
+        "seam": "b13-b15",
+        "axis": "y",
+        "overlap": [
+          448,
+          576
+        ],
+        "matched_surfel_pairs": 42434,
+        "matched_sheet_links": 315,
+        "resid_med_vx": 1.34,
+        "resid_p90_vx": 3.146
+      },
+      {
+        "seam": "b14-b15",
+        "axis": "x",
+        "overlap": [
+          448,
+          576
+        ],
+        "matched_surfel_pairs": 41498,
+        "matched_sheet_links": 328,
+        "resid_med_vx": 0.975,
+        "resid_p90_vx": 3.034
+      }
+    ],
+    "num_block_sheets": 7457,
+    "num_stitched_sheets": 1600,
+    "sheets_spanning_full_height": 52,
+    "sheets_ge_0p5cm2": 30,
+    "sheets_ge_1cm2": 9,
+    "sheets_ge_2cm2": 0,
+    "total_area_cm2": 62.12,
+    "largest_sheet_cm2": 1.234,
+    "top10_sheet_areas_cm2": [
+      1.234,
+      1.196,
+      1.165,
+      1.117,
+      1.104,
+      1.102,
+      1.057,
+      1.053,
+      1.013,
+      0.985
+    ],
+    "unique_windings_active": 55,
+    "winding_span_active": 59,
+    "seam_links": 4491,
+    "seam_winding_consistency": 0.9951,
+    "seam_init_bad_quad": 601,
+    "seam_final_bad_quad": 0,
+    "seam_resid_med_vx": 1.325,
+    "seam_resid_p90_vx": 3.114,
+    "seam_resid_med_um": 11.45,
+    "retained_edges": 17732771,
+    "retained_inconsistent_edges": 0,
+    "retained_cycle_holonomy": {
+      "tri_total": 80000,
+      "tri_bad": 0,
+      "tri_defect_rate": 0.0,
+      "quad_total": 50000,
+      "quad_bad": 0,
+      "quad_defect_rate": 0.0,
+      "cycle_defect_rate": 0.0
+    },
+    "dup_wrap_violation_rate": 0.00025,
+    "iso10": 0.459,
+    "edge_stretch_med": 0.1161,
+    "slab_bleed_through_rate": 0.0,
+    "tifxyz_audit": {
+      "valid_count": 80,
+      "total_exported": 80
+    },
+    "spiral_fitting": {
+      "ok": true,
+      "format_version": 1,
+      "coordinate_order": "zyx",
+      "num_rays": 504523,
+      "num_crossings": 1009046,
+      "arrays_verified": 6,
+      "fingerprint": "c7d6d2bf491e9a4bb7dd236d5d1dee5167548fdcba172505859ee33f62dbc934"
+    },
+    "fiber_previews": [
+      "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/v050/pherc1447_w058_1024x1536_out/fibers/sheet_000_w+28_1.23cm2.png",
+      "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/v050/pherc1447_w058_1024x1536_out/fibers/sheet_001_w+32_1.20cm2.png",
+      "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/v050/pherc1447_w058_1024x1536_out/fibers/sheet_002_w+32_1.17cm2.png",
+      "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/v050/pherc1447_w058_1024x1536_out/fibers/sheet_003_w+26_1.12cm2.png",
+      "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/v050/pherc1447_w058_1024x1536_out/fibers/sheet_004_w+27_1.10cm2.png",
+      "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/v050/pherc1447_w058_1024x1536_out/fibers/sheet_005_w+27_1.10cm2.png",
+      "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/v050/pherc1447_w058_1024x1536_out/fibers/sheet_006_w+27_1.06cm2.png",
+      "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/v050/pherc1447_w058_1024x1536_out/fibers/sheet_007_w+33_1.05cm2.png"
+    ],
+    "wall_clock_s": 1335.15,
+    "throughput_cm2_per_s": 0.0465,
+    "reader_v3_ink_eval": {
+      "w058_ref_alignment": {
+        "matched_vertices_within_4vx": 27391,
+        "dominant_sheet_id": 9,
+        "dominant_sheet_fraction": 1.0
+      },
+      "common_valid_px": 262046,
+      "common_valid_frac": 0.9996,
+      "hololock_unwrap_vs_ref": {
+        "corr": 0.6392,
+        "cnr": 3.804,
+        "roc_auc": 0.9301,
+        "dice_top15": 0.5371,
+        "false_ink_bg": 0.0322,
+        "surf_dist_med_vx": 2.607,
+        "signed_offset_med_vx": 1.413,
+        "snap_shift_med_vx": 0.0,
+        "bleed_frac": 0.0
+      },
+      "depth_reversal_control": {
+        "fwd_fg_minus_bg": 0.2835,
+        "rev_fg_minus_bg": 0.0055,
+        "contrast_drop_pct": 98.1,
+        "fwd_auc": 0.9395,
+        "rev_auc": 0.6241
+      }
+    }
+  },
+  "PHerc0841_w00_unwrap": {
+    "scroll": "PHerc0841_w00_unwrap",
+    "voxel_um": 9.366,
+    "volume_shape_zyx": [
+      694,
+      475,
+      638
+    ],
+    "physical_size_mm": [
+      6.5,
+      4.45,
+      5.98
+    ],
+    "global_bounds_xyz": [
+      [
+        3012,
+        3829,
+        14916
+      ],
+      [
+        3650,
+        4304,
+        15610
+      ]
+    ],
+    "reserved_z_min": null,
+    "prize_allowed": true,
+    "grid_shape_zyx": [
+      3,
+      1,
+      1
+    ],
+    "num_blocks": 3,
+    "slabs": [
+      [
+        0,
+        320
+      ],
+      [
+        224,
+        544
+      ],
+      [
+        448,
+        694
+      ]
+    ],
+    "y_tiles": [
+      [
+        0,
+        475
+      ]
+    ],
+    "x_tiles": [
+      [
+        0,
+        638
+      ]
+    ],
+    "per_seam": [
+      {
+        "seam": "b0-b1",
+        "axis": "z",
+        "overlap": [
+          224,
+          320
+        ],
+        "matched_surfel_pairs": 59583,
+        "matched_sheet_links": 301,
+        "resid_med_vx": 0.986,
+        "resid_p90_vx": 2.998
+      },
+      {
+        "seam": "b1-b2",
+        "axis": "z",
+        "overlap": [
+          448,
+          544
+        ],
+        "matched_surfel_pairs": 54933,
+        "matched_sheet_links": 338,
+        "resid_med_vx": 1.212,
+        "resid_p90_vx": 3.001
+      }
+    ],
+    "num_block_sheets": 1108,
+    "num_stitched_sheets": 688,
+    "sheets_spanning_full_height": 9,
+    "sheets_ge_0p5cm2": 0,
+    "sheets_ge_1cm2": 0,
+    "sheets_ge_2cm2": 0,
+    "total_area_cm2": 10.781,
+    "largest_sheet_cm2": 0.166,
+    "top10_sheet_areas_cm2": [
+      0.166,
+      0.165,
+      0.16,
+      0.159,
+      0.153,
+      0.149,
+      0.142,
+      0.141,
+      0.14,
+      0.135
+    ],
+    "unique_windings_active": 24,
+    "winding_span_active": 24,
+    "seam_links": 639,
+    "seam_winding_consistency": 0.9969,
+    "seam_init_bad_quad": 72,
+    "seam_final_bad_quad": 0,
+    "seam_resid_med_vx": 1.023,
+    "seam_resid_p90_vx": 3.0,
+    "seam_resid_med_um": 9.58,
+    "retained_edges": 2657809,
+    "retained_inconsistent_edges": 0,
+    "retained_cycle_holonomy": {
+      "tri_total": 80000,
+      "tri_bad": 0,
+      "tri_defect_rate": 0.0,
+      "quad_total": 50000,
+      "quad_bad": 0,
+      "quad_defect_rate": 0.0,
+      "cycle_defect_rate": 0.0
+    },
+    "dup_wrap_violation_rate": 0.00062,
+    "iso10": 0.508,
+    "edge_stretch_med": 0.0979,
+    "slab_bleed_through_rate": 0.0,
+    "tifxyz_audit": {
+      "valid_count": 40,
+      "total_exported": 40
+    },
+    "spiral_fitting": {
+      "ok": true,
+      "format_version": 1,
+      "coordinate_order": "zyx",
+      "num_rays": 33806,
+      "num_crossings": 67612,
+      "arrays_verified": 6,
+      "fingerprint": "575361e571bda48ce48ee8bb099400b1dcb1d9aa1dfa17d60bbaf6cbfe981c69"
+    },
+    "fiber_previews": [
+      "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/v050/pherc0841_w00_unwrap_out/fibers/sheet_000_w+09_0.17cm2.png",
+      "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/v050/pherc0841_w00_unwrap_out/fibers/sheet_001_w+09_0.17cm2.png",
+      "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/v050/pherc0841_w00_unwrap_out/fibers/sheet_002_w+11_0.16cm2.png",
+      "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/v050/pherc0841_w00_unwrap_out/fibers/sheet_003_w+11_0.16cm2.png",
+      "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/v050/pherc0841_w00_unwrap_out/fibers/sheet_004_w+11_0.15cm2.png",
+      "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/v050/pherc0841_w00_unwrap_out/fibers/sheet_005_w+09_0.15cm2.png",
+      "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/v050/pherc0841_w00_unwrap_out/fibers/sheet_006_w+11_0.14cm2.png",
+      "/Users/hassamgani/Library/CloudStorage/GoogleDrive-hassamgani880@gmail.com/My Drive/Comp0_data/vesuvius/v050/pherc0841_w00_unwrap_out/fibers/sheet_007_w+09_0.14cm2.png"
+    ],
+    "wall_clock_s": 305.87,
+    "throughput_cm2_per_s": 0.0352
+  }
+}

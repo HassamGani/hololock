@@ -58,6 +58,37 @@ def main() -> None:
     p_ref.add_argument("--mls-k", type=int, default=12, help="Number of nearest same-sheet neighbors for MLS projection")
     p_ref.add_argument("--mls-sigma", type=float, default=4.5, help="Gaussian kernel width (voxels) for MLS weighting")
 
+    p_unw = sub.add_parser(
+        "unwrap",
+        help="Multi-slab and optional XY-tiled zero-holonomy unwrap with VC3D tifxyz, spiral-fitting, and fiber export",
+    )
+    p_unw.add_argument("--input-npz", type=str, help="Local .npz containing 'ct' and 'm7' uint8 [Z,Y,X] arrays")
+    p_unw.add_argument("--meta-json", type=str, help="Metadata JSON with umbilicus_data, lo_xyz, voxel_um")
+    p_unw.add_argument("--ct-zarr", type=str, help="S3 relative path to CT Zarr array level")
+    p_unw.add_argument("--m7-zarr", type=str, help="S3 relative path to m7 surface prediction Zarr array level")
+    p_unw.add_argument("--umbilicus", type=str, help="S3 relative path to umbilicus JSON")
+    p_unw.add_argument("--lo-xyz", type=int, nargs=3, help="Crop origin [x y z] in full-resolution voxels for S3")
+    p_unw.add_argument("--size-xyz", type=int, nargs=3, help="Crop size [sx sy sz] for S3")
+    p_unw.add_argument("--scroll", type=str, default="scroll", help="Scroll identifier")
+    p_unw.add_argument("--voxel-um", type=float, default=None, help="Voxel size in micrometers (reads meta JSON if omitted)")
+    p_unw.add_argument("--slab-z", type=int, default=384, help="Block size along Z")
+    p_unw.add_argument("--overlap-z", type=int, default=96, help="Overlap along Z between adjacent slabs")
+    p_unw.add_argument("--tile-xy", type=int, default=None, help="Optional block size along X and Y for XY tiling")
+    p_unw.add_argument("--overlap-xy", type=int, default=96, help="Overlap along X and Y between adjacent tiles")
+    p_unw.add_argument("--cell-stride", type=int, default=6)
+    p_unw.add_argument("--mesh-step", type=float, default=3.0)
+    p_unw.add_argument("--min-sheet-surfels", type=int, default=25)
+    p_unw.add_argument("--max-grids", type=int, default=1200)
+    p_unw.add_argument("--max-export", type=int, default=40)
+    p_unw.add_argument("--relax-iters", type=int, default=64)
+    p_unw.add_argument("--half-slab", type=float, default=5.0)
+    p_unw.add_argument("--export-spiral", action="store_true",
+                       help="Write villa spiral-fitting winding_inference crossings under --out-dir")
+    p_unw.add_argument("--render-fibers", action="store_true",
+                       help="Save flattened papyrus-fiber preview PNGs of the largest stitched sheets")
+    p_unw.add_argument("--out-dir", type=str, required=True, help="Output directory for tifxyz/, winding_inference/, fibers/, and unwrap_report.json")
+    p_unw.add_argument("--no-mps", action="store_true", help=argparse.SUPPRESS)
+
     args = parser.parse_args()
 
     if args.cmd == "validate-tifxyz":
@@ -123,6 +154,121 @@ def main() -> None:
             mls_sigma=float(args.mls_sigma),
         )
         print(json.dumps(report, indent=2))
+        return
+
+    if args.cmd == "unwrap":
+        from .unwrap import unwrap_volume
+
+        out = Path(args.out_dir)
+        if args.export_spiral and (out / "winding_inference").exists():
+            parser.error("Winding export already exists. Choose a fresh --out-dir")
+        if bool(args.input_npz) == bool(args.ct_zarr):
+            parser.error("Provide either --input-npz OR --ct-zarr + --m7-zarr + --umbilicus + --lo-xyz + --size-xyz")
+        if args.slab_z <= 0 or args.overlap_z < 0 or args.overlap_z >= args.slab_z:
+            parser.error("Expected 0 <= --overlap-z < --slab-z")
+        if args.tile_xy is not None and (args.tile_xy <= 0 or args.overlap_xy < 0 or args.overlap_xy >= args.tile_xy):
+            parser.error("Expected 0 <= --overlap-xy < --tile-xy")
+
+        reserved_z_min = None
+        prize_allowed = None
+        if args.input_npz:
+            p_npz = Path(args.input_npz)
+            meta_path = Path(args.meta_json) if args.meta_json else p_npz.with_name(f"{p_npz.stem}_meta.json")
+            if not meta_path.exists():
+                parser.error("Local unwrap requires --meta-json (or sibling *_meta.json)")
+            meta = json.loads(meta_path.read_text())
+            with np.load(p_npz) as data:
+                ct, m7 = data["ct"], data["m7"]
+            if ct.ndim != 3 or ct.shape != m7.shape or not ct.size:
+                parser.error("Expected matching non-empty 3D ct and m7 arrays")
+            umb = np.array(meta["umbilicus_data"]["local_xy_at_z"], dtype=np.float64)
+            lo = np.array(meta["lo_xyz"], dtype=np.float32)
+            voxel_um = float(args.voxel_um if args.voxel_um is not None else meta.get("voxel_um", 9.0))
+            scroll = args.scroll if args.scroll != "scroll" else meta.get("name", meta.get("scroll", "scroll"))
+            reserved_z_min = meta.get("reserved_z_min")
+            prize_allowed = meta.get("prize_allowed")
+            if not scroll or Path(scroll).name != scroll:
+                parser.error("Expected a scroll name without path components")
+            res_u = unwrap_volume(
+                scroll=scroll,
+                shape_zyx=ct.shape,
+                ct=ct,
+                m7=m7,
+                umb_xy_at_z=umb,
+                lo_xyz=lo,
+                voxel_um=voxel_um,
+                out_dir=out,
+                slab_z=args.slab_z,
+                overlap_z=args.overlap_z,
+                tile_xy=args.tile_xy,
+                overlap_xy=args.overlap_xy,
+                cell_stride=args.cell_stride,
+                mesh_step_vx=args.mesh_step,
+                min_sheet_surfels=args.min_sheet_surfels,
+                max_grids=args.max_grids,
+                max_export=args.max_export,
+                relax_iters=args.relax_iters,
+                half_slab_vx=args.half_slab,
+                use_mps=not args.no_mps,
+                do_export_spiral=bool(args.export_spiral),
+                do_render_fibers=bool(args.render_fibers),
+                reserved_z_min=reserved_z_min,
+                prize_allowed=prize_allowed,
+            )
+        else:
+            if not (args.m7_zarr and args.umbilicus and args.lo_xyz and args.size_xyz):
+                parser.error("S3 unwrap requires --ct-zarr, --m7-zarr, --umbilicus, --lo-xyz, and --size-xyz")
+            try:
+                import numcodecs
+                from .fetch_data import fetch_umbilicus, fetch_zarr_crop
+            except ImportError:
+                parser.error("Install hololock[s3] for S3 unwrapping")
+            numcodecs.blosc.set_nthreads(1)
+            lx, ly, lz = (int(v) for v in args.lo_xyz)
+            sx, sy, sz = (int(v) for v in args.size_xyz)
+            if min(sx, sy, sz) <= 0 or min(lx, ly, lz) < 0:
+                parser.error("Expected positive dimensions and a non-negative crop origin")
+            lo = np.array([lx, ly, lz], dtype=np.float32)
+            umb_d = fetch_umbilicus(args.umbilicus, lz, lz + sz)
+            umb = np.array(umb_d["local_xy_at_z"], dtype=np.float64)
+            voxel_um = float(args.voxel_um if args.voxel_um is not None else 9.0)
+            scroll = args.scroll
+            if not scroll or Path(scroll).name != scroll:
+                parser.error("Expected a scroll name without path components")
+
+            def _fetch_block(z0: int, z1: int, y0: int, y1: int, x0: int, x1: int):
+                lo_b = (lz + z0, ly + y0, lx + x0)
+                hi_b = (lz + z1, ly + y1, lx + x1)
+                return fetch_zarr_crop(args.ct_zarr, lo_b, hi_b), fetch_zarr_crop(args.m7_zarr, lo_b, hi_b)
+
+            def _fetch_ct(z0: int, z1: int, y0: int, y1: int, x0: int, x1: int):
+                return fetch_zarr_crop(args.ct_zarr, (lz + z0, ly + y0, lx + x0), (lz + z1, ly + y1, lx + x1))
+
+            res_u = unwrap_volume(
+                scroll=scroll,
+                shape_zyx=(sz, sy, sx),
+                fetch_block=_fetch_block,
+                fetch_ct=_fetch_ct,
+                umb_xy_at_z=umb,
+                lo_xyz=lo,
+                voxel_um=voxel_um,
+                out_dir=out,
+                slab_z=args.slab_z,
+                overlap_z=args.overlap_z,
+                tile_xy=args.tile_xy,
+                overlap_xy=args.overlap_xy,
+                cell_stride=args.cell_stride,
+                mesh_step_vx=args.mesh_step,
+                min_sheet_surfels=args.min_sheet_surfels,
+                max_grids=args.max_grids,
+                max_export=args.max_export,
+                relax_iters=args.relax_iters,
+                half_slab_vx=args.half_slab,
+                use_mps=not args.no_mps,
+                do_export_spiral=bool(args.export_spiral),
+                do_render_fibers=bool(args.render_fibers),
+            )
+        print(json.dumps(res_u["report"], indent=2))
         return
 
     out = Path(args.out_dir)
