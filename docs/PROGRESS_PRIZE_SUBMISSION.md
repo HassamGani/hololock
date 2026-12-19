@@ -38,13 +38,16 @@ Across **4 core scrolls**, **2 held-out unseen scrolls**, a **6-scroll head-to-h
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | Upstream `HerculeX` (raw `6-vx`) | 3.069 / 28.0 | 16.63% | 77.49% | 4.42% | 1.114% | 0.964 cm² | 97.75% | 4.42% | **0.75 s** |
 | Upstream `HerculeX` (`3-vx` interp) | 1.995 / 18.2 | 52.32% | 84.49% | 4.42% | 1.114% | 0.964 cm² | **98.16%** | 2.00% | 0.75 s |
-| HoloLock v2 (`b4c006c`, Standalone) | 1.712 / 15.6 | 65.58% | 87.06% | **3.91%** | **0.048%** | 1.044 cm² | 93.11% | **0.00%** | 5.92 s |
-| `HerculeX + HoloLock S3/4` (Hybrid) | **1.699 / 15.5** | **65.81%** | **88.43%** | 4.42% | 1.114% | **1.084 cm²** | 92.75% | **0.00%** | 5.09 s |
+| HoloLock v2 (`b4c006c`, step=3.0) | 1.712 / 15.6 | 65.58% | 87.06% | 3.91% | 0.048% | 1.044 cm² | 93.11% | **0.00%** | 5.92 s |
+| `HerculeX + HoloLock S3/4` (Hybrid) | 1.699 / 15.5 | 65.81% | **88.43%** | 4.42% | 1.114% | **1.084 cm²** | 92.75% | **0.00%** | 5.09 s |
+| **HoloLock 0.3.0 (`030fb3f`, step=2.5)** | **1.482 / 13.5** | **71.20%** | 87.93% | **3.09%** | **0.018%** | 1.074 cm² | 97.83% | **0.00%** | 5.01 s |
+
+*`HoloLock 0.3.0` (`benchmarks/results_6scrolls_v030.json`, 2 CPU threads + MPS) improves **11/12** metrics vs `b4c006c` (`+5.62 pp R@2`, `−0.230 vx` median error, `62.6×` lower `dupW` than `HerculeX 3-vx`, `fCoh=0.395`; tradeoff: `122.0 → 156.8` pieces).*
 
 ### 3. Multi-Slab Overlapping Seam Stitching
 
-- **`PHerc1447 w058`** (`512×512×768`, 3 slabs × `320z`, `96z` overlap, `8.64 µm`): **`100.0%` seam winding consistency** (`159` seam links, `Bad 4-Cycles: 83 → 0`), median seam residual **`1.143 vx` (`9.87 µm`)**, `6.872 cm²` (`26` full-height sheets, largest `0.727 cm²`), **`83.23 s`** (`9.1×` faster than initial `759.3 s`).
-- **`PHerc0841 w00`** (`638×475×694`, 3 slabs × `320z`, `96z` overlap, `9.37 µm`): **`99.7%` seam consistency**, median seam residual **`1.10 vx` (`10.3 µm`)**, `7.47 cm²` (`11` full-height sheets, largest `1.04 cm²`), `138.3 s`.
+- **`PHerc1447 w058`** (`512×512×768`, 3 slabs × `320z`, `96z` overlap, `8.64 µm`): **`100.0%` seam winding consistency** (`159` seam links, `Bad 4-Cycles: 83 → 0`), median seam residual **`1.14 vx` (`9.8 µm`)**, `6.91 cm²` (`26` full-height sheets) in **`66.1 s`** (`11.5×` faster than initial `759.3 s`).
+- **`PHerc0841 w00`** (`638×475×694`, 3 slabs × `320z`, `96z` overlap, `9.37 µm`): **`99.9%` seam consistency**, median seam residual **`1.02 vx` (`9.6 µm`)**, **`8.54 cm²`** (**`3.20 cm²` largest sheet**, `3.1×` larger than `54ddc82`'s `1.04 cm²`) in **`108.8 s`**.
 
 ### 4. Two-Scroll Live `Reader-V3` (`508/508` Strict) Greek-Letter Ink Knockout & Reversed-Depth Control
 
@@ -56,9 +59,9 @@ Evaluated with fair same-sheet MLS tangent-plane projection (`k=12, σ=4.5 vx`),
 - **`PHerc1447 w058` vs official reference** (`258,858` common valid px, `98.75%`):
   - `HoloLock` CT Recto-Snap cuts signed offset `+1.734 → +0.412 vx` (`d_med = 1.88 vx`), `Dice 0.5852 → 0.6429`, **`bleed = 0.00%`**.
   - Hybrid `HerculeX + HoloLock Recto-Snap + Voronoi`: **`r = 0.7489`**, **`AUC = 0.9687`**, **`CNR = 3.382`**, **`Dice = 0.7152`** (`+0.092` vs fixed `HerculeX` `0.6231`), **`bleed = 0.00%`** (vs `25.77%`).
-- **Forward-vs-Reversed CT-Layer-Order Control**:
-  - `PHerc1447 w058` (`HoloLock` NoSnap): `FG − BG` collapses **`100.2%`** (`0.2976 → -0.0007`, `AUC 0.9505 → 0.5427`). Recto-Snap: **`68.9%`** drop (`0.3124 → 0.0971`).
-  - `PHerc0841 w00` vs `2.4 µm` key: `FG − BG` collapses **`81.9%`** (NoSnap: `0.3617 → 0.0656`) and **`83.0%`** (Recto-Snap: `0.3312 → 0.0564`).
+- **Forward-vs-Reversed CT-Layer-Order Control (`HoloLock 0.3.0`)**:
+  - `PHerc1447 w058` (`HoloLock` NoSnap): `FG − BG` collapses **`102.2%`** (`0.286 → -0.006`, `AUC 0.941 → 0.505`, `r 0.636 → 0.002`). Recto-Snap: **`70.2%`** drop (`0.308 → 0.092`).
+  - `PHerc0841 w00` vs `2.4 µm` key: `FG − BG` collapses **`79.9%`** (NoSnap: `0.358 → 0.072`, `AUC 0.974 → 0.707`) and **`79.6%`** (Recto-Snap: `0.326 → 0.066`, `AUC 0.978 → 0.746`).
 
 ---
 
@@ -68,13 +71,13 @@ Evaluated with fair same-sheet MLS tangent-plane projection (`k=12, σ=4.5 vx`),
 - `160/160` exported `tifxyz` directories validated (`hololock validate-tifxyz` + `benchmarks/audit_exports.py`).
 - Strict C++20 `-Wall -Wextra -Werror` compilation verified on Clang (macOS) and GCC (Linux).
 - `PHerc0800` `spiral-fitting` export verified (`25,972` rays, hashes verified).
-- Lean CPU `Dockerfile`, `.github/workflows/ci.yml` (Ubuntu + macOS matrix), `CONTRIBUTING.md`, and 3-command S3 walkthrough [`examples/quickstart.md`](../examples/quickstart.md) included.
+- Lean CPU `Dockerfile`, `.github/workflows/ci.yml` (Ubuntu + macOS matrix), `CONTRIBUTING.md`, zero-setup Colab notebook [`examples/hololock_colab_quickstart.ipynb`](../examples/hololock_colab_quickstart.ipynb), and 3-command S3 walkthrough [`examples/quickstart.md`](../examples/quickstart.md) included.
 - Key visual assets ready to attach to submission form:
   - `docs/figures/cross_sections_4scrolls.png`
   - `docs/figures/flattened_strips_4scrolls.png`
   - `docs/figures/benchmark_summary.png`
   - `docs/figures/ablation_chart.png`
-  - `docs/figures_v2/benchmark_6scrolls_b4c006c.png`
+  - `docs/figures_v2/benchmark_6scrolls_v030.png`
   - `docs/figures_v2/cross_sections_6scrolls_b4c006c.png`
   - `docs/figures_v2/multislab_stitch_showcase.png`
   - `docs/figures_v2/ink_knockout_pherc0841_w00.png`
